@@ -210,6 +210,7 @@ const candidatureSchema = z.object({
   codePriorite: z.enum(CODE_PRIORITE_ORDER as unknown as [CodePriorite, ...CodePriorite[]]),
   ancienneteJours: z.number().int().min(0),
   disciplineCode: z.string().nullable().optional(),
+  disciplineLibelle: z.string().nullable().optional(),
   estEnseignantPublic: z.boolean().optional(),
 });
 

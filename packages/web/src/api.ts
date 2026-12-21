@@ -180,6 +180,7 @@ export interface CandidatureMouvement {
   codePriorite: CodePriorite;
   ancienneteJours: number;
   disciplineCode: string | null;
+  disciplineLibelle: string | null;
   estEnseignantPublic: boolean;
   voeux: VoeuMouvement[];
 }
@@ -952,6 +953,7 @@ export const api = {
       codePriorite: CodePriorite;
       ancienneteJours: number;
       disciplineCode?: string | null;
+      disciplineLibelle?: string | null;
       estEnseignantPublic?: boolean;
     },
   ) => request<CandidatureMouvement>("/mouvement/candidatures", { method: "POST", body: JSON.stringify({ campagneId, ...data }) }),
@@ -963,6 +965,7 @@ export const api = {
       codePriorite: CodePriorite;
       ancienneteJours: number;
       disciplineCode: string | null;
+      disciplineLibelle: string | null;
       estEnseignantPublic: boolean;
     }>,
   ) => request<CandidatureMouvement>(`/mouvement/candidatures/${id}`, { method: "PATCH", body: JSON.stringify(data) }),

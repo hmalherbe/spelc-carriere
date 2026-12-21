@@ -19,7 +19,14 @@ export function MouvementCandidaturesPage() {
   const [addingVoeuPosteId, setAddingVoeuPosteId] = useState("");
 
   const [showAdd, setShowAdd] = useState(false);
-  const [draft, setDraft] = useState({ nomUsage: "", prenom: "", codePriorite: "B2" as CodePriorite, ancienneteJours: "0", disciplineCode: "" });
+  const [draft, setDraft] = useState({
+    nomUsage: "",
+    prenom: "",
+    codePriorite: "B2" as CodePriorite,
+    ancienneteJours: "0",
+    disciplineCode: "",
+    disciplineLibelle: "",
+  });
 
   function load() {
     if (!campagneId) {
@@ -51,9 +58,10 @@ export function MouvementCandidaturesPage() {
         codePriorite: draft.codePriorite,
         ancienneteJours: Number(draft.ancienneteJours) || 0,
         disciplineCode: draft.disciplineCode || null,
+        disciplineLibelle: draft.disciplineLibelle || null,
       });
       setShowAdd(false);
-      setDraft({ nomUsage: "", prenom: "", codePriorite: "B2", ancienneteJours: "0", disciplineCode: "" });
+      setDraft({ nomUsage: "", prenom: "", codePriorite: "B2", ancienneteJours: "0", disciplineCode: "", disciplineLibelle: "" });
       load();
     } catch (e) {
       setError(String(e));
@@ -143,6 +151,10 @@ export function MouvementCandidaturesPage() {
                 Code discipline
                 <input value={draft.disciplineCode} onChange={(e) => setDraft((d) => ({ ...d, disciplineCode: e.target.value }))} />
               </label>
+              <label>
+                Libellé discipline
+                <input value={draft.disciplineLibelle} onChange={(e) => setDraft((d) => ({ ...d, disciplineLibelle: e.target.value }))} />
+              </label>
               <button type="submit">Créer</button>
             </form>
           )}
@@ -168,7 +180,7 @@ export function MouvementCandidaturesPage() {
                   <tr key={c.id}>
                     <td>{c.nomUsage}</td>
                     <td>{formatPrenom(c.prenom)}</td>
-                    <td>{c.disciplineCode ?? "—"}</td>
+                    <td>{c.disciplineLibelle ?? c.disciplineCode ?? "—"}</td>
                     <td>{c.codePriorite}</td>
                     <td>{c.ancienneteJours}</td>
                     <td>

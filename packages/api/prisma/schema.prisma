@@ -879,6 +879,11 @@ model CandidatureMouvement {
   // jours pour un tri total simple) — départage à ancienneté égale au sein d'un même code de priorité.
   ancienneteJours     Int
   disciplineCode      String? // pour la vérification de compatibilité poste<->candidat dans l'algorithme
+  // Même paire que Poste.disciplineCode/disciplineLibelle — affiché dans le tableau Candidatures &
+  // vœux (le code seul, ex. "0700", n'est pas lisible sans la nomenclature officielle des
+  // disciplines ; confirmé par l'union, 2026-12-21). Ne participe à aucun calcul (seul
+  // disciplineCode est comparé par l'algorithme de placement).
+  disciplineLibelle   String?
   estEnseignantPublic Boolean      @default(false) // fiche de candidature spécifique (annexe 5/7), avis du recteur d'origine requis
 
   voeux        VoeuMouvement[]

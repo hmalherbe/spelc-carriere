@@ -128,6 +128,7 @@ async function main() {
         codePriorite,
         ancienneteJours: randomInt(0, 10000),
         disciplineCode: discipline.code,
+        disciplineLibelle: discipline.libelle,
       },
     });
     candidatures.push({ candidature, disciplineCode: discipline.code });
