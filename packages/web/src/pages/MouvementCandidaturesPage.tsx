@@ -156,6 +156,7 @@ export function MouvementCandidaturesPage() {
                 <tr>
                   <th>Nom</th>
                   <th>Prénom</th>
+                  <th>Discipline</th>
                   <th>Priorité</th>
                   <th>Ancienneté (j)</th>
                   <th>Vœux</th>
@@ -167,6 +168,7 @@ export function MouvementCandidaturesPage() {
                   <tr key={c.id}>
                     <td>{c.nomUsage}</td>
                     <td>{formatPrenom(c.prenom)}</td>
+                    <td>{c.disciplineCode ?? "—"}</td>
                     <td>{c.codePriorite}</td>
                     <td>{c.ancienneteJours}</td>
                     <td>
