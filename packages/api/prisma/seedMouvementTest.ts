@@ -47,6 +47,14 @@ function quotitePleineDiscipline(disciplineLibelle: string): number {
   return inferQuotiteReferenceHeures(disciplineLibelle, "CERTIFIE");
 }
 
+/** Quotité partielle réaliste (multiple de 3h, jamais la totalité) — diversifiée plutôt que
+ * toujours la moitié, pour un jeu de test qui exerce vraiment la combinaison de plusieurs postes de
+ * tailles différentes par l'algorithme de placement (ex. 3h + 15h, ou 6h + 12h, pour 18h). */
+function quotitePartielleAleatoire(quotitePleine: number): number {
+  const tranches = Math.max(1, Math.floor(quotitePleine / 3) - 1);
+  return randomInt(1, tranches) * 3;
+}
+
 /** Deux bassins géographiques fictifs (06/83), chacun avec une légère dispersion aléatoire — pour
  * exercer le rapprochement géographique des compléments de service hors vœu (voir
  * computeMouvementPlacement, @spelc/domain) sur un jeu de test réaliste (ni tous au même point, ni
@@ -122,9 +130,10 @@ async function main() {
       posteIndex++;
       const discipline = DISCIPLINES[posteIndex % DISCIPLINES.length];
       const quotitePleine = quotitePleineDiscipline(discipline.libelle);
-      // 1 poste sur 5 : un complément partiel (moitié de la quotité pleine) plutôt qu'un service
-      // complet — pour exercer la combinaison de plusieurs postes par l'algorithme de placement.
-      const partiel = posteIndex % 5 === 0;
+      // 1 poste sur 3 : un complément partiel (quotité variée, multiple de 3h, voir
+      // quotitePartielleAleatoire) plutôt qu'un service complet — pour exercer la combinaison de
+      // plusieurs postes de tailles différentes par l'algorithme de placement.
+      const partiel = posteIndex % 3 === 0;
       const poste = await prisma.poste.create({
         data: {
           campagneId: campagne.id,
@@ -132,7 +141,7 @@ async function main() {
           numeroPoste: String(n),
           disciplineCode: discipline.code,
           disciplineLibelle: discipline.libelle,
-          quotiteHeures: partiel ? Math.round(quotitePleine / 2) : quotitePleine,
+          quotiteHeures: partiel ? quotitePartielleAleatoire(quotitePleine) : quotitePleine,
           statut: partiel ? "SUSCEPTIBLE_VACANT" : "VACANT",
           motif: partiel ? "Demande de mutation" : "Création de poste",
         },
