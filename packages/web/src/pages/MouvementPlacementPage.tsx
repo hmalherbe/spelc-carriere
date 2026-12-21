@@ -24,6 +24,13 @@ export function MouvementPlacementPage() {
   const [error, setError] = useState<string | null>(null);
   const [lastCompute, setLastCompute] = useState<{ placed: number; postesNonPourvus: number } | null>(null);
 
+  const [disciplineFilter, setDisciplineFilter] = useState("");
+  const [etablissementFilter, setEtablissementFilter] = useState("");
+  const [candidatFilter, setCandidatFilter] = useState("");
+  const [prioriteFilter, setPrioriteFilter] = useState("");
+  const [statutFilter, setStatutFilter] = useState("");
+  const [manuelFilter, setManuelFilter] = useState<"" | "oui" | "non">("");
+
   function load() {
     if (!campagneId) {
       setAffectations([]);
@@ -50,6 +57,32 @@ export function MouvementPlacementPage() {
       return a.poste.numeroPoste.localeCompare(b.poste.numeroPoste, undefined, { numeric: true });
     });
   }, [affectations]);
+
+  const disciplinesDisponibles = useMemo(() => {
+    const set = new Set(affectations.map((a) => a.poste.disciplineLibelle ?? a.poste.disciplineCode).filter((d): d is string => !!d));
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [affectations]);
+
+  const prioritesDisponibles = useMemo(() => {
+    const set = new Set(affectations.map((a) => a.candidature.codePriorite));
+    return [...set].sort();
+  }, [affectations]);
+
+  const affectationsFiltrees = useMemo(() => {
+    const etabQuery = etablissementFilter.trim().toLowerCase();
+    const candidatQuery = candidatFilter.trim().toLowerCase();
+    return affectationsTriees.filter((a) => {
+      const discipline = a.poste.disciplineLibelle ?? a.poste.disciplineCode ?? "";
+      if (disciplineFilter && discipline !== disciplineFilter) return false;
+      if (etabQuery && !a.poste.etablissement.nom.toLowerCase().includes(etabQuery)) return false;
+      if (candidatQuery && !`${a.candidature.nomUsage} ${a.candidature.prenom}`.toLowerCase().includes(candidatQuery)) return false;
+      if (prioriteFilter && a.candidature.codePriorite !== prioriteFilter) return false;
+      if (statutFilter && a.statut !== statutFilter) return false;
+      if (manuelFilter === "oui" && !a.manuel) return false;
+      if (manuelFilter === "non" && a.manuel) return false;
+      return true;
+    });
+  }, [affectationsTriees, disciplineFilter, etablissementFilter, candidatFilter, prioriteFilter, statutFilter, manuelFilter]);
 
   async function compute() {
     if (!campagneId) return;
@@ -100,46 +133,116 @@ export function MouvementPlacementPage() {
           ) : affectations.length === 0 ? (
             <p className="hint">Aucun placement calculé pour l'instant.</p>
           ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Discipline</th>
-                  <th>Établissement / poste</th>
-                  <th>Candidat</th>
-                  <th>Priorité</th>
-                  <th>Rang global</th>
-                  <th>Statut</th>
-                  <th>Corrigé à la main</th>
-                </tr>
-              </thead>
-              <tbody>
-                {affectationsTriees.map((a) => (
-                  <tr key={a.id}>
-                    <td>{a.poste.disciplineLibelle ?? a.poste.disciplineCode ?? "—"}</td>
-                    <td>
-                      {a.poste.etablissement.nom} — poste {a.poste.numeroPoste}
-                    </td>
-                    <td>
-                      {a.candidature.nomUsage} {formatPrenom(a.candidature.prenom)}
-                    </td>
-                    <td>{a.candidature.codePriorite}</td>
-                    <td>{a.rangPriorite}</td>
-                    <td>
-                      <select value={a.statut} onChange={(e) => updateStatut(a.id, e.target.value as AffectationMouvement["statut"])}>
+            <>
+              <p className="hint">
+                {affectationsFiltrees.length} / {affectations.length} ligne(s)
+              </p>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>
+                      Discipline
+                      <br />
+                      <select value={disciplineFilter} onChange={(e) => setDisciplineFilter(e.target.value)} style={{ marginTop: 4, fontWeight: "normal", textTransform: "none" }}>
+                        <option value="">Toutes</option>
+                        {disciplinesDisponibles.map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                    </th>
+                    <th>
+                      Établissement / poste
+                      <br />
+                      <input
+                        type="text"
+                        value={etablissementFilter}
+                        onChange={(e) => setEtablissementFilter(e.target.value)}
+                        placeholder="Filtrer..."
+                        style={{ marginTop: 4, fontWeight: "normal", textTransform: "none", width: "90%" }}
+                      />
+                    </th>
+                    <th>
+                      Candidat
+                      <br />
+                      <input
+                        type="text"
+                        value={candidatFilter}
+                        onChange={(e) => setCandidatFilter(e.target.value)}
+                        placeholder="Filtrer..."
+                        style={{ marginTop: 4, fontWeight: "normal", textTransform: "none", width: "90%" }}
+                      />
+                    </th>
+                    <th>
+                      Priorité
+                      <br />
+                      <select value={prioriteFilter} onChange={(e) => setPrioriteFilter(e.target.value)} style={{ marginTop: 4, fontWeight: "normal", textTransform: "none" }}>
+                        <option value="">Toutes</option>
+                        {prioritesDisponibles.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                    </th>
+                    <th>Rang global</th>
+                    <th>
+                      Statut
+                      <br />
+                      <select value={statutFilter} onChange={(e) => setStatutFilter(e.target.value)} style={{ marginTop: 4, fontWeight: "normal", textTransform: "none" }}>
+                        <option value="">Tous</option>
                         {Object.entries(STATUT_LABEL).map(([value, label]) => (
                           <option key={value} value={value}>
                             {label}
                           </option>
                         ))}
                       </select>
-                    </td>
-                    <td>
-                      <span className={`badge ${a.manuel ? "badge-auto_confirmed" : "badge-non_adherent"}`}>{a.manuel ? "Oui" : "Non"}</span>
-                    </td>
+                    </th>
+                    <th>
+                      Corrigé à la main
+                      <br />
+                      <select
+                        value={manuelFilter}
+                        onChange={(e) => setManuelFilter(e.target.value as "" | "oui" | "non")}
+                        style={{ marginTop: 4, fontWeight: "normal", textTransform: "none" }}
+                      >
+                        <option value="">Tous</option>
+                        <option value="oui">Oui</option>
+                        <option value="non">Non</option>
+                      </select>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {affectationsFiltrees.map((a) => (
+                    <tr key={a.id}>
+                      <td>{a.poste.disciplineLibelle ?? a.poste.disciplineCode ?? "—"}</td>
+                      <td>
+                        {a.poste.etablissement.nom} — poste {a.poste.numeroPoste}
+                      </td>
+                      <td>
+                        {a.candidature.nomUsage} {formatPrenom(a.candidature.prenom)}
+                      </td>
+                      <td>{a.candidature.codePriorite}</td>
+                      <td>{a.rangPriorite}</td>
+                      <td>
+                        <select value={a.statut} onChange={(e) => updateStatut(a.id, e.target.value as AffectationMouvement["statut"])}>
+                          {Object.entries(STATUT_LABEL).map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <span className={`badge ${a.manuel ? "badge-auto_confirmed" : "badge-non_adherent"}`}>{a.manuel ? "Oui" : "Non"}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
         </section>
       )}
