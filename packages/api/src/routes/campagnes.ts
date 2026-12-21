@@ -36,6 +36,10 @@ export const ANNEE_SCOLAIRE_SLOTS: { commission: Commission; nature: CampagneNat
   { commission: "CCMA", nature: "EXC" },
   { commission: "CCMI", nature: "HC" },
   { commission: "CCMI", nature: "EXC" },
+  // Mouvement des enseignants (2026-12-21) — même croisement commission/nature que HC/EXC (CCMA =
+  // 2nd degré, CCMI = 1er degré), voir schema.prisma's CampagneNature doc comment.
+  { commission: "CCMA", nature: "MOUVEMENT" },
+  { commission: "CCMI", nature: "MOUVEMENT" },
 ];
 
 /** The `type` a given slot maps to — inverse of deriveCommissionNature: ECHELON's type IS the
@@ -67,12 +71,14 @@ const createCampagneSchema = z.object({
   periodeDebut: z.string().datetime().or(z.string().date()),
   periodeFin: z.string().datetime().or(z.string().date()),
   dateCcma: z.string().datetime().or(z.string().date()),
-  // CCMA/CCMI (échelon advancement) or HC/EXC (Hors Classe/Classe Exceptionnelle) — required for
-  // every new campagne. For CCMA/CCMI it decides which élus (see Elu) are inserted in every
-  // mailing sent for it (routes/mailing.ts); HC/EXC campagnes instead accept HC/EXC "Tableau
-  // Avancement" imports (see routes/imports.ts's /hc-exc) and reject the échelon-import routes.
-  // Existing campagnes created before this field existed keep it null until set via PATCH below.
-  type: z.enum(["CCMA", "CCMI", "HC", "EXC"]),
+  // CCMA/CCMI (échelon advancement), HC/EXC (Hors Classe/Classe Exceptionnelle), or MOUVEMENT
+  // (mouvement annuel des maîtres contractuels) — required for every new campagne. For CCMA/CCMI
+  // it decides which élus (see Elu) are inserted in every mailing sent for it (routes/mailing.ts);
+  // HC/EXC campagnes instead accept HC/EXC "Tableau Avancement" imports (see routes/imports.ts's
+  // /hc-exc) and reject the échelon-import routes; MOUVEMENT campagnes accept postes/candidatures
+  // imports (see routes/mouvement.ts) instead of either. Existing campagnes created before this
+  // field existed keep it null until set via PATCH below.
+  type: z.enum(["CCMA", "CCMI", "HC", "EXC", "MOUVEMENT"]),
   // Only meaningful (and optional) when type is HC/EXC — see deriveCommissionNature's own doc
   // comment. Ignored outright for CCMA/CCMI, whose commission is the type itself.
   commission: z.enum(["CCMA", "CCMI"]).optional(),
@@ -106,7 +112,7 @@ const createAnneeScolaireSchema = z.object({
 });
 
 /**
- * Creates every one of the 6 ANNEE_SCOLAIRE_SLOTS campagnes for a given année scolaire in one call
+ * Creates every one of the 8 ANNEE_SCOLAIRE_SLOTS campagnes for a given année scolaire in one call
  * — the "Nouvelle année scolaire" button in the header selector (Layout.tsx), instead of an admin
  * creating CCMA, then CCMI, then CCMA-HC, etc. one at a time across two different pages as before.
  * Idempotent/safe to re-run: a slot already covered by an existing campagne for this anneeScolaire
@@ -166,7 +172,7 @@ const updateCampagneSchema = z.object({
   periodeDebut: z.string().datetime().or(z.string().date()).optional(),
   periodeFin: z.string().datetime().or(z.string().date()).optional(),
   dateCcma: z.string().datetime().or(z.string().date()).optional(),
-  type: z.enum(["CCMA", "CCMI", "HC", "EXC"]).optional(),
+  type: z.enum(["CCMA", "CCMI", "HC", "EXC", "MOUVEMENT"]).optional(),
   // See createCampagneSchema's own comment — same rule, plus it can also be patched on its own
   // (type unchanged) to split an already-existing HC/EXC campagne by commission after the fact.
   commission: z.enum(["CCMA", "CCMI"]).optional(),
@@ -272,10 +278,11 @@ campagnesRouter.delete("/:id", requireRole("ADMIN", "GESTIONNAIRE"), async (req,
 });
 
 /**
- * Permanently deletes EVERY campagne of a given année scolaire (up to the 6 ANNEE_SCOLAIRE_SLOTS)
+ * Permanently deletes EVERY campagne of a given année scolaire (up to the 8 ANNEE_SCOLAIRE_SLOTS)
  * and all their data, one campagne at a time via deleteCampagneAndItsData above — the "Supprimer
  * cette année scolaire" button in the header selector (Layout.tsx), instead of an admin repeating
- * the single-campagne delete up to 6 times across Import and Hors classe-Classe exceptionnelle.
+ * the single-campagne delete up to 8 times across Import, Hors classe-Classe exceptionnelle, and
+ * Mouvement.
  * Sequential, not parallel: each deleteCampagneAndItsData call re-queries live snapshot data to
  * decide which teachers are now orphaned, which must see the PREVIOUS campagne's deletions already
  * applied to be correct for a teacher shared across two of this année's campagnes.

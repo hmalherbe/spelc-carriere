@@ -10,3 +10,4 @@ export * from "./calculations/reclassementConcours.js";
 export * from "./calculations/fraction.js";
 export * from "./calculations/eligibility.js";
 export * from "./calculations/textFormat.js";
+export * from "./calculations/mouvementPlacement.js";

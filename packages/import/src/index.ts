@@ -6,3 +6,4 @@ export * from "./academicEmailXlsxParser.js";
 export * from "./matching.js";
 export * from "./pdfText.js";
 export * from "./civiliteFromPrenom.js";
+export * from "./posteRecensementXlsxParser.js";

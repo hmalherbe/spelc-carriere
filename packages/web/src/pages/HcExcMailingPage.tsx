@@ -21,7 +21,7 @@ function formatDate(iso: string | null | undefined): string {
 /** Même convention que buildMailingPdfFileName (MailingPage.tsx) côté échelon : le nom proposé par
  * le navigateur avant enregistrement vient d'ici, pas du Content-Disposition de la réponse. */
 function buildHcExcPdfFileName(
-  campagne: { dateCcma: string; commission: "CCMA" | "CCMI" | null; nature: "ECHELON" | "HC" | "EXC" | null } | null,
+  campagne: { dateCcma: string; commission: "CCMA" | "CCMI" | null; nature: "ECHELON" | "HC" | "EXC" | "MOUVEMENT" | null } | null,
   kind: HcExcMailingKind,
 ): string {
   const today = new Date().toISOString().slice(0, 10);

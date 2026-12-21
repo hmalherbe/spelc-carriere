@@ -15,6 +15,9 @@ import { HcExcImportPage } from "./pages/HcExcImportPage.js";
 import { HcExcMailingPage } from "./pages/HcExcMailingPage.js";
 import { ReclassementPage } from "./pages/ReclassementPage.js";
 import { MouvementPage } from "./pages/MouvementPage.js";
+import { MouvementCandidaturesPage } from "./pages/MouvementCandidaturesPage.js";
+import { MouvementAvisPage } from "./pages/MouvementAvisPage.js";
+import { MouvementPlacementPage } from "./pages/MouvementPlacementPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
 import { StatsPage } from "./pages/StatsPage.js";
 import { ElusPage } from "./pages/ElusPage.js";
@@ -61,6 +64,9 @@ export function App() {
         <Route path="hors-classe-exceptionnelle/mailing" element={<HcExcMailingPage />} />
         <Route path="reclassement" element={<ReclassementPage />} />
         <Route path="mouvement" element={<MouvementPage />} />
+        <Route path="mouvement/candidatures" element={<MouvementCandidaturesPage />} />
+        <Route path="mouvement/avis" element={<MouvementAvisPage />} />
+        <Route path="mouvement/placement" element={<MouvementPlacementPage />} />
         <Route path="donnees-generales" element={<DonneesGeneralesPage />} />
         <Route path="parametres" element={<SettingsPage />} />
         <Route path="assistant-ia" element={<AiAssistantPage />} />

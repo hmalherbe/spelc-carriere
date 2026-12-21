@@ -14,7 +14,7 @@ interface CampagneContextValue {
   anneesScolaires: string[];
   selectedAnneeScolaire: string | null;
   setSelectedAnneeScolaire: (anneeScolaire: string) => void;
-  /** Sous-ensemble de `campagnes` pour l'année scolaire sélectionnée — jusqu'à 6, une par
+  /** Sous-ensemble de `campagnes` pour l'année scolaire sélectionnée — jusqu'à 8, une par
    * (commission, nature), voir ANNEE_SCOLAIRE_SLOTS côté API. */
   campagnesAnneeSelectionnee: Campagne[];
   /** Commissions (CCMA/CCMI) ayant au moins une campagne pour l'année scolaire sélectionnée. */
@@ -123,7 +123,7 @@ export function useCampagneContext(): CampagneContextValue {
   return ctx;
 }
 
-export type Nature = "ECHELON" | "HC" | "EXC";
+export type Nature = "ECHELON" | "HC" | "EXC" | "MOUVEMENT";
 
 /**
  * Pour une page qui opère sur UNE campagne à la fois parmi les natures demandées (Dashboard,
@@ -160,6 +160,15 @@ export function useCampagneSelection(natures: Nature[]): {
 export function labelForCampagneCandidate(c: Campagne, naturesCount: number): string {
   const commission = c.commission ?? c.type ?? "?";
   if (naturesCount <= 1) return commission;
-  const natureLabel = c.nature === "HC" ? "HC" : c.nature === "EXC" ? "EXC" : c.nature === "ECHELON" ? "Échelon" : (c.type ?? "?");
+  const natureLabel =
+    c.nature === "HC"
+      ? "HC"
+      : c.nature === "EXC"
+        ? "EXC"
+        : c.nature === "ECHELON"
+          ? "Échelon"
+          : c.nature === "MOUVEMENT"
+            ? "Mouvement"
+            : (c.type ?? "?");
   return `${commission} · ${natureLabel}`;
 }

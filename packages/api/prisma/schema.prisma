@@ -86,6 +86,7 @@ enum CampagneType {
   CCMI
   HC
   EXC
+  MOUVEMENT
 }
 
 // CCMA (commission académique, second degré) / CCMI (commission interdépartementale, premier
@@ -106,10 +107,15 @@ enum Commission {
 // while additionally letting HC/EXC be commission-scoped — the union's explicit ask (2026-10-15):
 // 6 campagnes per année scolaire (CCMA-échelon, CCMI-échelon, CCMA-HC, CCMA-EXC, CCMI-HC, CCMI-EXC)
 // instead of today's 4 (CCMA, CCMI, HC, EXC, the last two shared across both degrés).
+// MOUVEMENT (mouvement annuel des maîtres contractuels — changement d'établissement/de poste, voir
+// Poste/CandidatureMouvement ci-dessous) ajouté le 2026-12-21 : même croisement commission/nature que
+// HC/EXC (CCMA = 2nd degré, CCMI = 1er degré, conforme aux circulaires académie de Nice "mouvement
+// des maîtres contractuels" 1er/2nd degré).
 enum CampagneNature {
   ECHELON
   HC
   EXC
+  MOUVEMENT
 }
 
 model Campagne {
@@ -138,11 +144,13 @@ model Campagne {
   nature        CampagneNature?
   createdAt     DateTime        @default(now())
 
-  imports            RectoratImport[]
-  teacherSnapshots   TeacherSnapshot[]
-  hcExcSnapshots     HcExcSnapshot[]
-  mailingLogs        MailingLog[]
-  reliquatPromotions ReliquatPromotion[]
+  imports               RectoratImport[]
+  teacherSnapshots      TeacherSnapshot[]
+  hcExcSnapshots        HcExcSnapshot[]
+  mailingLogs           MailingLog[]
+  reliquatPromotions    ReliquatPromotion[]
+  postes                Poste[]
+  candidaturesMouvement CandidatureMouvement[]
 }
 
 model RectoratImport {
@@ -265,11 +273,11 @@ model HcExcSnapshot {
   // eligible under, hence one HcExcSnapshot row per (teacher, vivier), not per teacher alone.
   vivier String?
 
-  rang         Int
+  rang             Int
   // The rectorat file's own "Choix du Recteur" marker for this record ("P") — the decision shown
   // in the "résultat de la CCMA/CCMI" mailing by default (see routes/hcExc.ts's `promu`), unless
   // overridden below. Kept verbatim, never recomputed from `rang`.
-  choixRecteur Boolean @default(false)
+  choixRecteur     Boolean  @default(false)
   // Override manuel de la décision de promotion, modifiable depuis l'onglet Mailing (voir
   // routes/hcExc.ts's PATCH /:id/decision) — null = aucune correction, la décision effective suit
   // `choixRecteur` ; true/false = décision forcée, quel que soit `choixRecteur`. Remplace le
@@ -348,12 +356,13 @@ model Teacher {
   // n'existe pas. null = pas d'override, comportement normal (dérivé de MatchCandidate.status).
   isAdherentCorrige Boolean?
 
-  snapshots          TeacherSnapshot[]
-  hcExcSnapshots     HcExcSnapshot[]
-  matchCandidate     MatchCandidate?
-  computedStates     ComputedPromotionState[]
-  mailingLogs        MailingLog[]
-  reliquatPromotions ReliquatPromotion[]
+  snapshots             TeacherSnapshot[]
+  hcExcSnapshots        HcExcSnapshot[]
+  matchCandidate        MatchCandidate?
+  computedStates        ComputedPromotionState[]
+  mailingLogs           MailingLog[]
+  reliquatPromotions    ReliquatPromotion[]
+  candidaturesMouvement CandidatureMouvement[]
 }
 
 // ---------------------------------------------------------------------------
@@ -740,14 +749,207 @@ model MatchingConfig {
 // never silently changes if the underlying rules are corrected later (the whole point of saving an
 // official decision). Both are free-form Json since the 3 cas have different shapes.
 model ReclassementSauvegarde {
-  id          String   @id @default(cuid())
-  cas         String // "CAS1" | "CAS2" | "CAS3"
-  nom         String
-  prenom      String
-  parametres  Json
-  resultat    Json
-  savedAt     DateTime @default(now())
-  savedById   String // free-text: User.id at save time, kept even if the user is later deleted
+  id         String   @id @default(cuid())
+  cas        String // "CAS1" | "CAS2" | "CAS3"
+  nom        String
+  prenom     String
+  parametres Json
+  resultat   Json
+  savedAt    DateTime @default(now())
+  savedById  String // free-text: User.id at save time, kept even if the user is later deleted
 
   @@index([nom, prenom])
+}
+
+// ---------------------------------------------------------------------------
+// Mouvement des enseignants du privé — le mouvement annuel des maîtres contractuels (changement
+// d'établissement/de poste), DISTINCT de l'avancement d'échelon et de HC/EXC déjà gérés ci-dessus :
+// ici le rectorat ne fournit ni date de promotion ni barème-rang, mais des POSTES à pourvoir (vacants
+// V ou susceptibles de l'être SV) que des candidats souhaitent via des VŒUX ordonnés, arbitrés par un
+// ordre de priorité légal (article R.914-77 du code de l'éducation) et l'avis du chef
+// d'établissement. Modélisé le 2026-12-21 à partir de 3 documents réels : les circulaires académie de
+// Nice "mouvement des maîtres contractuels" 1er et 2nd degré (rentrée 2026), et la grille de
+// codification nationale des priorités (codes A à E, voir CodePriorite ci-dessous). Campagne de
+// nature MOUVEMENT (voir CampagneNature), commission CCMA = 2nd degré / CCMI = 1er degré, exactement
+// le même croisement que HC/EXC.
+//
+// Comme pour l'avancement d'échelon et HC/EXC, ce module CALCULE un placement proposé (voir
+// computeMouvementPlacement dans @spelc/domain) à titre de simulation/aide à la décision — jamais une
+// exécution automatique du processus légal : le chef d'établissement et la CCMA/CCMI gardent la main
+// sur la décision réelle, toujours corrigible ligne par ligne sur AffectationMouvement.manuel, même
+// esprit que HcExcSnapshot.decisionManuelle.
+// ---------------------------------------------------------------------------
+
+// Référence légère (code UAI = identifiant national d'établissement, vu dans les deux circulaires et
+// dans toutes leurs annexes) — alimentée par upsert au fil des imports de postes, jamais saisie à la
+// main dans un premier temps.
+model Etablissement {
+  codeUai     String  @id
+  nom         String
+  commune     String?
+  departement String?
+
+  postes Poste[]
+}
+
+enum PosteStatut {
+  VACANT // services nouvellement créés, occupés par des délégués CDD/CDI, devenus vacants (retraite,
+  // démission, décès, résiliation), libérés par un maître finissant son stage, ou par un maître ayant
+  // obtenu un temps partiel/une disponibilité — définition exacte des 2 circulaires (section
+  // "Recensement des services vacants").
+  SUSCEPTIBLE_VACANT // occupés par un maître ayant déclaré vouloir partir en retraite (sans
+  // confirmation), par un maître ayant demandé une mutation, ou fractions libérées par un maître en
+  // perte d'heures candidat ailleurs à temps complet.
+}
+
+// Un poste à pourvoir pour une campagne de mouvement. `numeroPoste` + `etablissement` est ce
+// qu'identifie un vœu (voir VoeuMouvement) — "numéros de poste + établissements", tel que décrit dans
+// la fiche de candidature (annexe 5/7 des circulaires).
+model Poste {
+  id         String   @id @default(cuid())
+  campagne   Campagne @relation(fields: [campagneId], references: [id])
+  campagneId String
+
+  etablissement   Etablissement @relation(fields: [etablissementId], references: [codeUai])
+  etablissementId String
+
+  numeroPoste              String
+  // Même paire que TeacherSnapshot.disciplineCode/disciplineLibelle et HcExcSnapshot's propres
+  // champs — réutilisée telle quelle, pas de nouveau couple de champs inventé.
+  disciplineCode           String?
+  disciplineLibelle        String?
+  quotite                  Float // 1 = temps plein, 0.5 = mi-temps...
+  statut                   PosteStatut
+  motif                    String? // texte libre : retraite, mutation, création de poste...
+  // "réservés pour la nomination d'un chef d'établissement" (texte exact des circulaires) — un
+  // candidat ordinaire ne peut jamais se voir proposer ce poste par l'algorithme de placement.
+  reserveChefEtablissement Boolean     @default(false)
+  profilRequis             String? // ex. "ULIS", "classe européenne" (annexe "Demande de profilage d'un poste")
+
+  voeux        VoeuMouvement[]
+  avis         AvisChefEtablissement[]
+  affectations AffectationMouvement[]
+
+  @@unique([campagneId, etablissementId, numeroPoste])
+  @@index([campagneId])
+}
+
+// Grille nationale des priorités du mouvement (document "Codification Mouvement" fourni par
+// l'utilisateur) — A < B < C < D < E, puis sous-code, est l'ordre de priorité global utilisé par
+// computeMouvementPlacement ; CODE_PRIORITE_ORDER dans @spelc/domain en est le miroir exact côté
+// TypeScript (ne jamais faire diverger les deux listes).
+enum CodePriorite {
+  A1 // mal réglé lors du mouvement précédent
+  A2 // service réduit/supprimé cette année
+  A3 // chef d'étab/adjoint/formateur reprenant l'enseignement, ou retour de congé parental/dispo
+  A4 // temps partiel/incomplet demandant à compléter son service
+  A5 // autre académie, transmis par le président de la CAE
+  B1 // mutation motif familial/médical/religieux, ou regroupement 3+ établissements
+  B2 // autre mutation, même académie
+  B3 // autre académie, motif familial/religieux
+  B4 // autre académie, autre motif
+  C1 // lauréat CAFEP (ou travailleur handicapé), académie d'origine
+  C2 // lauréat CAFEP, autre académie, transmis par le président de la CAE
+  C3 // lauréat CAFEP, demande de changement d'académie
+  D1 // lauréat CAER, académie d'origine
+  D2 // lauréat CAER, autre académie, transmis par le président de la CAE
+  D3 // lauréat CAER, demande de changement d'académie
+  E1 // résorption de l'emploi précaire, académie d'origine
+  E2 // résorption de l'emploi précaire, autre académie, transmis par le président de la CAE
+  E3 // résorption de l'emploi précaire, demande de changement d'académie
+  E4 // enseignement agricole sous contrat, 2e ou 4e catégorie
+}
+
+// Un candidat au mouvement pour une campagne donnée. `teacher`/`adherent` nullables et rapprochés
+// progressivement, même principe que partout ailleurs dans l'appli (voir MatchCandidate) — nomUsage/
+// prenom toujours saisis directement, le rapprochement n'est jamais un préalable à la saisie.
+model CandidatureMouvement {
+  id         String   @id @default(cuid())
+  campagne   Campagne @relation(fields: [campagneId], references: [id])
+  campagneId String
+
+  teacher   Teacher? @relation(fields: [teacherId], references: [id])
+  teacherId String?
+
+  nomUsage String
+  prenom   String
+
+  codePriorite        CodePriorite
+  // En jours, même représentation que les durées d'ancienneté ailleurs dans l'appli (converties en
+  // jours pour un tri total simple) — départage à ancienneté égale au sein d'un même code de priorité.
+  ancienneteJours     Int
+  disciplineCode      String? // pour la vérification de compatibilité poste<->candidat dans l'algorithme
+  estEnseignantPublic Boolean      @default(false) // fiche de candidature spécifique (annexe 5/7), avis du recteur d'origine requis
+
+  voeux        VoeuMouvement[]
+  avis         AvisChefEtablissement[]
+  affectations AffectationMouvement[]
+
+  @@index([campagneId, teacherId])
+}
+
+// Un vœu ordonné (1 à 20, conforme aux fiches de candidature annexe 5/7) : un candidat souhaite un
+// poste précis. L'ordre (rang) est ce que l'algorithme de placement respecte en premier lieu.
+model VoeuMouvement {
+  id            String               @id @default(cuid())
+  candidature   CandidatureMouvement @relation(fields: [candidatureId], references: [id])
+  candidatureId String
+  poste         Poste                @relation(fields: [posteId], references: [id])
+  posteId       String
+  rang          Int // 1 à 20
+
+  @@unique([candidatureId, rang])
+  @@unique([candidatureId, posteId])
+}
+
+enum AvisValue {
+  FAVORABLE
+  DEFAVORABLE
+}
+
+// Classement et avis du chef d'établissement pour un (poste, candidat) — recueillis par fichier
+// Excel renvoyé par l'établissement (étape "Recueil des avis et du classement des chefs
+// d'établissement" des circulaires), ou saisis à la main. `motifRefus` miroir du formulaire "refus
+// d'une candidature" (annexe 6/8). `classement` reste consultable/éditable mais N'EST PAS utilisé par
+// computeMouvementPlacement (voir le commentaire de cette fonction) : une dérogation réelle de la
+// CCMA/CCMI à l'ordre de priorité se corrige à la main sur AffectationMouvement, pas en rejouant
+// l'algorithme avec un critère supplémentaire.
+model AvisChefEtablissement {
+  id            String               @id @default(cuid())
+  poste         Poste                @relation(fields: [posteId], references: [id])
+  posteId       String
+  candidature   CandidatureMouvement @relation(fields: [candidatureId], references: [id])
+  candidatureId String
+
+  classement Int? // rang donné par le chef d'établissement pour ce poste, consultatif
+  avis       AvisValue?
+  motifRefus String?
+
+  @@unique([posteId, candidatureId])
+}
+
+enum AffectationStatut {
+  PROPOSE_ALGO // calculé par computeMouvementPlacement, jamais la décision finale
+  RETENU_CCMA // retenu par la CCMA/CCMI (saisie manuelle, à partir du procès-verbal réel)
+  ACCEPTE // le chef d'établissement a accepté (silence 15 jours = accord tacite, ou réponse explicite)
+  REFUSE // refus motivé du chef d'établissement (voir AvisChefEtablissement.motifRefus)
+  NOTIFIE // information envoyée au maître
+}
+
+// Le résultat — proposé par l'algorithme puis éventuellement corrigé à la main — pour un (poste,
+// candidat). `manuel` distingue une ligne recalculée automatiquement (effacée/régénérée à chaque
+// recalcul) d'une correction que l'utilisateur a saisie et qui doit survivre à un recalcul.
+model AffectationMouvement {
+  id            String               @id @default(cuid())
+  poste         Poste                @relation(fields: [posteId], references: [id])
+  posteId       String
+  candidature   CandidatureMouvement @relation(fields: [candidatureId], references: [id])
+  candidatureId String
+
+  statut       AffectationStatut @default(PROPOSE_ALGO)
+  rangPriorite Int // rang global de priorité du candidat au moment du calcul, pour audit/affichage
+  manuel       Boolean           @default(false)
+  updatedAt    DateTime          @updatedAt
+
+  @@unique([posteId, candidatureId])
 }

@@ -104,15 +104,106 @@ export interface Campagne {
    * Classe exceptionnelle, voir HorsClasseExceptionnellePage. null seulement pour une campagne
    * créée avant l'ajout de ce champ. Conservé pour compatibilité — préférer `commission`/`nature`
    * ci-dessous (plus précis, voir leurs propres commentaires). */
-  type: "CCMA" | "CCMI" | "HC" | "EXC" | null;
+  type: "CCMA" | "CCMI" | "HC" | "EXC" | "MOUVEMENT" | null;
   /** CCMA (second degré) / CCMI (premier degré) — quelle commission gère cette campagne, quelle
-   * que soit sa nature (échelon, HC ou EXC). null pour une campagne HC/EXC pas encore rattachée à
-   * un degré (aucune campagne de ce type n'existe encore à ce jour). */
+   * que soit sa nature (échelon, HC, EXC ou mouvement). null pour une campagne HC/EXC/MOUVEMENT pas
+   * encore rattachée à un degré (aucune campagne de ce type n'existe encore à ce jour). */
   commission: "CCMA" | "CCMI" | null;
-  /** ECHELON (avancement d'échelon) / HC (hors classe) / EXC (classe exceptionnelle) — quel
-   * processus cette campagne couvre, indépendamment de la commission. */
-  nature: "ECHELON" | "HC" | "EXC" | null;
+  /** ECHELON (avancement d'échelon) / HC (hors classe) / EXC (classe exceptionnelle) / MOUVEMENT
+   * (mouvement des enseignants) — quel processus cette campagne couvre, indépendamment de la
+   * commission. */
+  nature: "ECHELON" | "HC" | "EXC" | "MOUVEMENT" | null;
   _count: { teacherSnapshots: number; hcExcSnapshots: number; imports: number };
+}
+
+// ---------------------------------------------------------------------------
+// Mouvement des enseignants du privé (voir packages/api/prisma/schema.prisma's section du même
+// nom, et packages/domain's computeMouvementPlacement pour l'algorithme de placement).
+// ---------------------------------------------------------------------------
+
+export type CodePriorite =
+  | "A1"
+  | "A2"
+  | "A3"
+  | "A4"
+  | "A5"
+  | "B1"
+  | "B2"
+  | "B3"
+  | "B4"
+  | "C1"
+  | "C2"
+  | "C3"
+  | "D1"
+  | "D2"
+  | "D3"
+  | "E1"
+  | "E2"
+  | "E3"
+  | "E4";
+
+export interface Etablissement {
+  codeUai: string;
+  nom: string;
+  commune: string | null;
+  departement: string | null;
+}
+
+export interface Poste {
+  id: string;
+  campagneId: string;
+  etablissement: Etablissement;
+  numeroPoste: string;
+  disciplineCode: string | null;
+  disciplineLibelle: string | null;
+  quotite: number;
+  statut: "VACANT" | "SUSCEPTIBLE_VACANT";
+  motif: string | null;
+  reserveChefEtablissement: boolean;
+  profilRequis: string | null;
+}
+
+export interface VoeuMouvement {
+  id: string;
+  candidatureId: string;
+  rang: number;
+  posteId: string;
+  poste: Poste;
+}
+
+export interface CandidatureMouvement {
+  id: string;
+  campagneId: string;
+  teacherId: string | null;
+  nomUsage: string;
+  prenom: string;
+  codePriorite: CodePriorite;
+  ancienneteJours: number;
+  disciplineCode: string | null;
+  estEnseignantPublic: boolean;
+  voeux: VoeuMouvement[];
+}
+
+export interface AvisChefEtablissement {
+  id: string;
+  posteId: string;
+  candidatureId: string;
+  classement: number | null;
+  avis: "FAVORABLE" | "DEFAVORABLE" | null;
+  motifRefus: string | null;
+  poste: Poste;
+  candidature: { id: string; nomUsage: string; prenom: string; codePriorite: CodePriorite };
+}
+
+export interface AffectationMouvement {
+  id: string;
+  posteId: string;
+  candidatureId: string;
+  statut: "PROPOSE_ALGO" | "RETENU_CCMA" | "ACCEPTE" | "REFUSE" | "NOTIFIE";
+  rangPriorite: number;
+  manuel: boolean;
+  poste: Poste;
+  candidature: { id: string; nomUsage: string; prenom: string; codePriorite: CodePriorite };
 }
 
 export interface ComputedState {
@@ -633,17 +724,17 @@ export const api = {
      * API. Ignoré pour CCMA/CCMI, dont la commission est le type lui-même. */
     commission?: "CCMA" | "CCMI";
   }) => request<Campagne>("/campagnes", { method: "POST", body: JSON.stringify(data) }),
-  /** Crée les 6 campagnes d'une année scolaire en un appel (CCMA/CCMI échelon + CCMA/CCMI HC +
-   * CCMA/CCMI EXC) — idempotent : une case déjà couverte pour cette année scolaire est renvoyée
-   * dans `skipped`, jamais dupliquée (voir routes/campagnes.ts's own doc comment). Pas de dateCcma
-   * ici : chaque commission a sa propre date de réunion, à renseigner individuellement une fois
-   * connue (page Import / Hors classe-Classe exceptionnelle). */
+  /** Crée les 8 campagnes d'une année scolaire en un appel (CCMA/CCMI échelon + CCMA/CCMI HC +
+   * CCMA/CCMI EXC + CCMA/CCMI Mouvement) — idempotent : une case déjà couverte pour cette année
+   * scolaire est renvoyée dans `skipped`, jamais dupliquée (voir routes/campagnes.ts's own doc
+   * comment). Pas de dateCcma ici : chaque commission a sa propre date de réunion, à renseigner
+   * individuellement une fois connue (page Import / Hors classe-Classe exceptionnelle). */
   createAnneeScolaire: (data: { anneeScolaire: string; periodeDebut: string; periodeFin: string }) =>
-    request<{ created: Campagne[]; skipped: { commission: "CCMA" | "CCMI"; nature: "ECHELON" | "HC" | "EXC" }[] }>(
+    request<{ created: Campagne[]; skipped: { commission: "CCMA" | "CCMI"; nature: "ECHELON" | "HC" | "EXC" | "MOUVEMENT" }[] }>(
       "/campagnes/annee-scolaire",
       { method: "POST", body: JSON.stringify(data) },
     ),
-  /** Irreversible : supprime les 6 campagnes (au plus) de cette année scolaire et toutes leurs
+  /** Irreversible : supprime les 8 campagnes (au plus) de cette année scolaire et toutes leurs
    * données (enseignants importés, promotions calculées, reliquats, contingents, historique de
    * mailing) — voir routes/campagnes.ts's own doc comment. Le caller (Layout.tsx) est responsable
    * d'avoir déjà prévenu l'admin avant d'appeler ceci. */
@@ -824,4 +915,69 @@ export const api = {
   /** Au plus un résultat par (cas, nom, prénom) — voir ReclassementSauvegarde (schema.prisma). */
   findReclassement: (cas: ReclassementCas, nom: string, prenom: string) =>
     request<ReclassementSauvegarde | null>(`/reclassements?cas=${cas}&nom=${encodeURIComponent(nom)}&prenom=${encodeURIComponent(prenom)}`),
+
+  // --- Mouvement des enseignants du privé ---
+  mouvementPostes: (campagneId: string) => request<Poste[]>(`/mouvement/postes?campagneId=${campagneId}`),
+  importMouvementPostes: (campagneId: string, file: File) => {
+    const form = new FormData();
+    form.append("campagneId", campagneId);
+    form.append("file", file);
+    return upload<{ imported: number; warnings: { rowNumber: number; reason: string }[] }>("/mouvement/postes/import", form);
+  },
+  createMouvementPoste: (
+    campagneId: string,
+    data: {
+      etablissementCodeUai: string;
+      etablissementNom: string;
+      numeroPoste: string;
+      disciplineCode?: string | null;
+      disciplineLibelle?: string | null;
+      quotite: number;
+      statut: "VACANT" | "SUSCEPTIBLE_VACANT";
+      motif?: string | null;
+      reserveChefEtablissement?: boolean;
+      profilRequis?: string | null;
+    },
+  ) => request<Poste>("/mouvement/postes", { method: "POST", body: JSON.stringify({ campagneId, ...data }) }),
+  updateMouvementPoste: (id: string, data: Partial<Omit<Poste, "id" | "campagneId" | "etablissement">>) =>
+    request<Poste>(`/mouvement/postes/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteMouvementPoste: (id: string) => request<void>(`/mouvement/postes/${id}`, { method: "DELETE" }),
+
+  mouvementCandidatures: (campagneId: string) => request<CandidatureMouvement[]>(`/mouvement/candidatures?campagneId=${campagneId}`),
+  createMouvementCandidature: (
+    campagneId: string,
+    data: {
+      nomUsage: string;
+      prenom: string;
+      codePriorite: CodePriorite;
+      ancienneteJours: number;
+      disciplineCode?: string | null;
+      estEnseignantPublic?: boolean;
+    },
+  ) => request<CandidatureMouvement>("/mouvement/candidatures", { method: "POST", body: JSON.stringify({ campagneId, ...data }) }),
+  updateMouvementCandidature: (
+    id: string,
+    data: Partial<{
+      nomUsage: string;
+      prenom: string;
+      codePriorite: CodePriorite;
+      ancienneteJours: number;
+      disciplineCode: string | null;
+      estEnseignantPublic: boolean;
+    }>,
+  ) => request<CandidatureMouvement>(`/mouvement/candidatures/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteMouvementCandidature: (id: string) => request<void>(`/mouvement/candidatures/${id}`, { method: "DELETE" }),
+  /** Remplace entièrement la liste ordonnée des vœux (1 à 20) — le rang est la position dans le tableau. */
+  setMouvementVoeux: (candidatureId: string, posteIds: string[]) =>
+    request<VoeuMouvement[]>(`/mouvement/candidatures/${candidatureId}/voeux`, { method: "PUT", body: JSON.stringify({ posteIds }) }),
+
+  mouvementAvis: (campagneId: string) => request<AvisChefEtablissement[]>(`/mouvement/avis?campagneId=${campagneId}`),
+  setMouvementAvis: (data: { posteId: string; candidatureId: string; classement?: number | null; avis?: "FAVORABLE" | "DEFAVORABLE" | null; motifRefus?: string | null }) =>
+    request<AvisChefEtablissement>("/mouvement/avis", { method: "PUT", body: JSON.stringify(data) }),
+
+  computeMouvementPlacement: (campagneId: string) =>
+    request<{ placed: number; postesNonPourvus: number }>(`/mouvement/placement/compute?campagneId=${campagneId}`, { method: "POST" }),
+  mouvementPlacement: (campagneId: string) => request<AffectationMouvement[]>(`/mouvement/placement?campagneId=${campagneId}`),
+  updateMouvementAffectation: (id: string, statut: AffectationMouvement["statut"]) =>
+    request<AffectationMouvement>(`/mouvement/placement/${id}`, { method: "PATCH", body: JSON.stringify({ statut }) }),
 };

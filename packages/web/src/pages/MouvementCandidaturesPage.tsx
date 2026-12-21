@@ -1,0 +1,242 @@
+import { useEffect, useMemo, useState } from "react";
+import { CODE_PRIORITE_ORDER } from "@spelc/domain";
+import { api, type CandidatureMouvement, type CodePriorite, type Poste } from "../api.js";
+import { useCampagneSelection } from "../CampagneContext.js";
+import { formatPrenom } from "../format.js";
+
+/** Candidatures au mouvement et leurs vœux ordonnés (1 à 20) — saisie manuelle (le format exact des
+ * exports de candidatures de l'application académique n'est pas confirmé, contrairement à celui du
+ * recensement des postes — voir packages/import/src/posteRecensementXlsxParser.ts). */
+export function MouvementCandidaturesPage() {
+  const { candidates: campagnes, campagneId } = useCampagneSelection(["MOUVEMENT"]);
+
+  const [candidatures, setCandidatures] = useState<CandidatureMouvement[]>([]);
+  const [postes, setPostes] = useState<Poste[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [voeuxDraft, setVoeuxDraft] = useState<string[]>([]);
+  const [addingVoeuPosteId, setAddingVoeuPosteId] = useState("");
+
+  const [showAdd, setShowAdd] = useState(false);
+  const [draft, setDraft] = useState({ nomUsage: "", prenom: "", codePriorite: "B2" as CodePriorite, ancienneteJours: "0", disciplineCode: "" });
+
+  function load() {
+    if (!campagneId) {
+      setCandidatures([]);
+      setPostes([]);
+      return;
+    }
+    setLoading(true);
+    Promise.all([api.mouvementCandidatures(campagneId), api.mouvementPostes(campagneId)])
+      .then(([c, p]) => {
+        setCandidatures(c);
+        setPostes(p);
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setLoading(false));
+  }
+
+  useEffect(load, [campagneId]);
+
+  const posteById = useMemo(() => new Map(postes.map((p) => [p.id, p])), [postes]);
+
+  async function submitAdd(e: React.FormEvent) {
+    e.preventDefault();
+    if (!campagneId) return;
+    try {
+      await api.createMouvementCandidature(campagneId, {
+        nomUsage: draft.nomUsage,
+        prenom: draft.prenom,
+        codePriorite: draft.codePriorite,
+        ancienneteJours: Number(draft.ancienneteJours) || 0,
+        disciplineCode: draft.disciplineCode || null,
+      });
+      setShowAdd(false);
+      setDraft({ nomUsage: "", prenom: "", codePriorite: "B2", ancienneteJours: "0", disciplineCode: "" });
+      load();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function remove(c: CandidatureMouvement) {
+    if (!confirm(`Supprimer la candidature de ${c.nomUsage} ${c.prenom} ?`)) return;
+    await api.deleteMouvementCandidature(c.id);
+    load();
+  }
+
+  function openVoeux(c: CandidatureMouvement) {
+    setExpandedId(c.id);
+    setVoeuxDraft(c.voeux.map((v) => v.posteId));
+    setAddingVoeuPosteId("");
+  }
+
+  function addVoeu() {
+    if (!addingVoeuPosteId || voeuxDraft.includes(addingVoeuPosteId) || voeuxDraft.length >= 20) return;
+    setVoeuxDraft((v) => [...v, addingVoeuPosteId]);
+    setAddingVoeuPosteId("");
+  }
+
+  function moveVoeu(index: number, direction: -1 | 1) {
+    setVoeuxDraft((v) => {
+      const next = [...v];
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return v;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  function removeVoeu(index: number) {
+    setVoeuxDraft((v) => v.filter((_, i) => i !== index));
+  }
+
+  async function saveVoeux() {
+    if (!expandedId) return;
+    await api.setMouvementVoeux(expandedId, voeuxDraft);
+    setExpandedId(null);
+    load();
+  }
+
+  return (
+    <div className="import-page">
+      <section className="card">
+        <h2>Candidatures &amp; vœux</h2>
+        {campagnes.length === 0 && <p className="hint">Aucune campagne de mouvement pour l'année scolaire sélectionnée.</p>}
+        {error && <p className="error-text">{error}</p>}
+      </section>
+
+      {campagneId && (
+        <section className="card">
+          <div className="toolbar">
+            <h2>Candidats ({candidatures.length})</h2>
+            <button type="button" className="secondary" onClick={() => setShowAdd((v) => !v)}>
+              {showAdd ? "Annuler" : "Ajouter un candidat"}
+            </button>
+          </div>
+          {showAdd && (
+            <form className="inline-form" onSubmit={submitAdd}>
+              <label>
+                Nom
+                <input required value={draft.nomUsage} onChange={(e) => setDraft((d) => ({ ...d, nomUsage: e.target.value }))} />
+              </label>
+              <label>
+                Prénom
+                <input required value={draft.prenom} onChange={(e) => setDraft((d) => ({ ...d, prenom: e.target.value }))} />
+              </label>
+              <label>
+                Code de priorité
+                <select value={draft.codePriorite} onChange={(e) => setDraft((d) => ({ ...d, codePriorite: e.target.value as CodePriorite }))}>
+                  {CODE_PRIORITE_ORDER.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Ancienneté (jours)
+                <input type="number" min="0" value={draft.ancienneteJours} onChange={(e) => setDraft((d) => ({ ...d, ancienneteJours: e.target.value }))} />
+              </label>
+              <label>
+                Code discipline
+                <input value={draft.disciplineCode} onChange={(e) => setDraft((d) => ({ ...d, disciplineCode: e.target.value }))} />
+              </label>
+              <button type="submit">Créer</button>
+            </form>
+          )}
+          {loading ? (
+            <p>Chargement...</p>
+          ) : candidatures.length === 0 ? (
+            <p className="hint">Aucune candidature pour cette campagne.</p>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Nom</th>
+                  <th>Prénom</th>
+                  <th>Priorité</th>
+                  <th>Ancienneté (j)</th>
+                  <th>Vœux</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {candidatures.map((c) => (
+                  <tr key={c.id}>
+                    <td>{c.nomUsage}</td>
+                    <td>{formatPrenom(c.prenom)}</td>
+                    <td>{c.codePriorite}</td>
+                    <td>{c.ancienneteJours}</td>
+                    <td>
+                      {c.voeux.length} vœu(x){" "}
+                      <button type="button" className="secondary" onClick={() => openVoeux(c)}>
+                        Modifier
+                      </button>
+                    </td>
+                    <td>
+                      <button type="button" className="secondary" onClick={() => remove(c)}>
+                        Supprimer
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+
+      {expandedId && (
+        <div className="modal-overlay" onClick={() => setExpandedId(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Vœux ordonnés ({voeuxDraft.length}/20)</h2>
+            <ol>
+              {voeuxDraft.map((posteId, i) => {
+                const poste = posteById.get(posteId);
+                return (
+                  <li key={posteId}>
+                    {poste ? `${poste.etablissement.nom} — poste ${poste.numeroPoste}` : posteId}{" "}
+                    <button type="button" className="secondary" onClick={() => moveVoeu(i, -1)} disabled={i === 0}>
+                      ↑
+                    </button>
+                    <button type="button" className="secondary" onClick={() => moveVoeu(i, 1)} disabled={i === voeuxDraft.length - 1}>
+                      ↓
+                    </button>
+                    <button type="button" className="secondary" onClick={() => removeVoeu(i)}>
+                      Retirer
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="inline-form">
+              <select value={addingVoeuPosteId} onChange={(e) => setAddingVoeuPosteId(e.target.value)}>
+                <option value="">— ajouter un vœu —</option>
+                {postes
+                  .filter((p) => !voeuxDraft.includes(p.id))
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.etablissement.nom} — poste {p.numeroPoste} ({p.statut === "VACANT" ? "V" : "SV"})
+                    </option>
+                  ))}
+              </select>
+              <button type="button" onClick={addVoeu} disabled={!addingVoeuPosteId || voeuxDraft.length >= 20}>
+                Ajouter
+              </button>
+            </div>
+            <div className="toolbar">
+              <button type="button" onClick={saveVoeux}>
+                Enregistrer
+              </button>
+              <button type="button" className="secondary" onClick={() => setExpandedId(null)}>
+                Annuler
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -33,6 +33,13 @@ const HC_EXC_PATHS = [
   "/hors-classe-exceptionnelle/mailing",
 ];
 
+// Sous-menu "Mouvement des enseignants" — contrairement à HC/EXC, la nature (ici fixe : MOUVEMENT)
+// ne distingue pas 1er/2nd degré ; c'est la COMMISSION (CCMA = 2nd degré / CCMI = 1er degré) qui le
+// fait, et elle est déjà portée par le sélecteur d'en-tête partagé (CommissionPicker ci-dessous) —
+// pas besoin d'un hook de sélection locale séparé comme pour HC/EXC (voir useCampagneSelection,
+// CampagneContext.tsx, qui s'en sert déjà exactement ainsi pour Mailing/Reliquats/Statistiques).
+const MOUVEMENT_PATHS = ["/mouvement", "/mouvement/candidatures", "/mouvement/avis", "/mouvement/placement"];
+
 /**
  * Bandeau en tête de page indiquant dans laquelle des 4 "applications" de Suivi de la carrière on
  * se trouve (Avancement échelon / Hors Classe / Classe Exceptionnelle / Reclassement) — demandé
@@ -50,16 +57,20 @@ export function SectionBanner({ label }: { label: string }) {
 /** Libellé du bandeau pour une page Hors Classe/Classe Exceptionnelle, selon la nature de la
  * campagne actuellement sélectionnée dans CETTE page (chaque page HC/EXC garde sa propre sélection
  * locale, voir hcExcCampagneSelection.ts) — générique tant qu'aucune campagne n'est encore choisie. */
-export function hcExcSectionLabel(nature: "ECHELON" | "HC" | "EXC" | null | undefined): string {
+export function hcExcSectionLabel(nature: "ECHELON" | "HC" | "EXC" | "MOUVEMENT" | null | undefined): string {
   if (nature === "HC") return "Hors Classe";
   if (nature === "EXC") return "Classe Exceptionnelle";
   return "Hors Classe / Classe Exceptionnelle";
 }
 
-function staticSectionLabel(pathname: string): string | null {
+function staticSectionLabel(pathname: string, selectedCommission: Commission | null): string | null {
   if (pathname === "/revue") return "File de révision (tous processus)";
   if (AVANCEMENT_PATHS.includes(pathname)) return "Avancement (échelon)";
   if (pathname === "/reclassement") return "Reclassement";
+  if (MOUVEMENT_PATHS.includes(pathname)) {
+    const degre = selectedCommission === "CCMI" ? "1er degré" : selectedCommission === "CCMA" ? "2nd degré" : null;
+    return degre ? `Mouvement des enseignants — ${degre}` : "Mouvement des enseignants";
+  }
   return null;
 }
 
@@ -104,7 +115,7 @@ function AnneeScolairePicker() {
       setShowCreateForm(false);
       setDraft(EMPTY_DRAFT);
       if (created.length === 0) {
-        setCreateError(`"${draft.anneeScolaire}" existait déjà en entier (6/6) — rien de nouveau créé.`);
+        setCreateError(`"${draft.anneeScolaire}" existait déjà en entier (8/8) — rien de nouveau créé.`);
       }
     } catch (err) {
       setCreateError(String(err));
@@ -146,7 +157,7 @@ function AnneeScolairePicker() {
         >
           {anneesScolaires.map((a) => (
             <option key={a} value={a}>
-              {a} ({countByAnnee.get(a) ?? 0}/6)
+              {a} ({countByAnnee.get(a) ?? 0}/8)
             </option>
           ))}
         </select>
@@ -185,9 +196,10 @@ function AnneeScolairePicker() {
             <input required type="date" value={draft.periodeFin} onChange={(e) => setDraft((s) => ({ ...s, periodeFin: e.target.value }))} />
           </label>
           <p className="hint">
-            Crée les 6 campagnes de cette année (CCMA/CCMI échelon, HC, EXC) — chaque commission ayant sa propre date de
-            réunion, à renseigner ensuite individuellement depuis Import / Hors classe-Classe exceptionnelle une fois
-            connue. Sans effet sur les campagnes déjà créées pour cette année scolaire.
+            Crée les 8 campagnes de cette année (CCMA/CCMI échelon, HC, EXC, Mouvement) — chaque commission ayant sa
+            propre date de réunion, à renseigner ensuite individuellement depuis Import / Hors classe-Classe
+            exceptionnelle / Mouvement une fois connue. Sans effet sur les campagnes déjà créées pour cette année
+            scolaire.
           </p>
           <button type="submit" disabled={creating}>
             {creating ? "Création..." : "Créer"}
@@ -267,8 +279,10 @@ function CommissionPicker() {
 export function Layout() {
   const { user, logout } = useAuth();
   const location = useLocation();
+  const { selectedCommission } = useCampagneContext();
   const inAvancement = AVANCEMENT_PATHS.includes(location.pathname);
   const inHcExc = HC_EXC_PATHS.includes(location.pathname);
+  const inMouvement = MOUVEMENT_PATHS.includes(location.pathname);
   const inCarriere = inAvancement || inHcExc || location.pathname === "/reclassement";
 
   return (
@@ -329,8 +343,20 @@ export function Layout() {
           <NavLink to="/hors-classe-exceptionnelle/mailing">Mailing</NavLink>
         </nav>
       )}
+      {inMouvement && (
+        <nav className="app-subnav">
+          <NavLink to="/mouvement" end>
+            Postes
+          </NavLink>
+          <NavLink to="/mouvement/candidatures">Candidatures &amp; vœux</NavLink>
+          <NavLink to="/mouvement/avis">Avis des chefs d'établissement</NavLink>
+          <NavLink to="/mouvement/placement">Placement proposé</NavLink>
+        </nav>
+      )}
       <main>
-        {staticSectionLabel(location.pathname) && <SectionBanner label={staticSectionLabel(location.pathname)!} />}
+        {staticSectionLabel(location.pathname, selectedCommission) && (
+          <SectionBanner label={staticSectionLabel(location.pathname, selectedCommission)!} />
+        )}
         <Outlet />
       </main>
     </div>
