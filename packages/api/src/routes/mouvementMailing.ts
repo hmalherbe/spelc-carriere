@@ -112,9 +112,24 @@ async function loadShared(commission: "CCMA" | "CCMI"): Promise<SharedMailingCon
   return { elus: flattenElus(elusByCommission, commission), t1Text: branding.t1Text, logoDataUrl: branding.logoDataUrl, socialLinks };
 }
 
-function buildEmail(kind: Kind, r: Recipient, commission: "CCMA" | "CCMI", shared: SharedMailingContent): { subject: string; html: string } {
+function buildEmail(
+  kind: Kind,
+  r: Recipient,
+  commission: "CCMA" | "CCMI",
+  dateCcma: Date | null,
+  shared: SharedMailingContent,
+): { subject: string; html: string } {
   return kind === "resultat"
-    ? buildMouvementResultatEmail({ civilite: null, prenom: r.prenom, nom: r.nomUsage, email: r.email, commission, ...shared, poste: r.poste })
+    ? buildMouvementResultatEmail({
+        civilite: null,
+        prenom: r.prenom,
+        nom: r.nomUsage,
+        email: r.email,
+        commission,
+        dateCcma: dateCcma ? dateCcma.toISOString() : null,
+        ...shared,
+        poste: r.poste,
+      })
     : buildMouvementCodificationEmail({
         civilite: null,
         prenom: r.prenom,
@@ -142,7 +157,7 @@ mouvementMailingRouter.get(
     if (!r) return res.status(404).json({ error: "Destinataire introuvable" });
 
     const shared = await loadShared(data.campagne.commission);
-    const { subject, html } = buildEmail(kind, r, data.campagne.commission, shared);
+    const { subject, html } = buildEmail(kind, r, data.campagne.commission, data.campagne.dateCcma, shared);
     res.json({ to: r.email, subject, html });
   }),
 );
@@ -231,7 +246,7 @@ mouvementMailingRouter.post(
         continue;
       }
 
-      const { subject, html } = buildEmail(kind, r, commission, shared);
+      const { subject, html } = buildEmail(kind, r, commission, data.campagne.dateCcma, shared);
       const effectiveSubject = testMode ? `[TEST — destinataire réel : ${r.nomUsage} ${r.prenom} <${r.email ?? "aucune adresse"}>] ${subject}` : subject;
 
       try {
@@ -289,7 +304,7 @@ async function buildMouvementLetters(
 
   const shared = await loadShared(commission);
   const letters = targets.map((r) => {
-    const { subject, html } = buildEmail(kind, r, commission, shared);
+    const { subject, html } = buildEmail(kind, r, commission, data.campagne.dateCcma, shared);
     return { to: r.email ?? "aucune adresse connue", subject, html };
   });
   return { campagne: data.campagne, letters };

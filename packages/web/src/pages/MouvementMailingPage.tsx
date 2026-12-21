@@ -14,10 +14,12 @@ import { formatPrenom } from "../format.js";
 /**
  * Mailing Mouvement des enseignants — deux envois distincts (voir MailingLog.kind,
  * MOUVEMENT_CODIFICATION/MOUVEMENT_RESULTAT, schema.prisma) : "codification" (code de priorité A1 à
- * E4 et ancienneté retenue) et "résultat" (poste obtenu par le calcul de placement, ou son absence —
- * toujours présenté comme une simulation, jamais la décision officielle). Aucun rapprochement
- * adhérent pour ce module (voir CandidatureMouvement.email's doc comment) — l'adresse se saisit
- * directement ici, pas de distinction adhérent/non-adhérent ni de désabonnement.
+ * E4 et ancienneté retenue) et "résultat" — le résultat OFFICIEL à l'issue de la dernière CCMA/CCMI
+ * du mouvement (poste attribué, ou son absence), annoncé factuellement, jamais comme une simulation
+ * (confirmé par l'union, 2026-12-21) : à envoyer une fois le placement vérifié/corrigé pour refléter
+ * la décision réelle de la commission (voir AffectationMouvement.manuel, schema.prisma). Aucun
+ * rapprochement adhérent pour ce module (voir CandidatureMouvement.email's doc comment) — l'adresse
+ * se saisit directement ici, pas de distinction adhérent/non-adhérent ni de désabonnement.
  */
 export function MouvementMailingPage() {
   const { candidates: campagnes, campagneId } = useCampagneSelection(["MOUVEMENT"]);
@@ -161,14 +163,14 @@ export function MouvementMailingPage() {
         <h2>Mailing</h2>
         <select value={kind} onChange={(e) => setKind(e.target.value as MouvementMailingKind)}>
           <option value="codification">Codification (code de priorité)</option>
-          <option value="resultat">Résultat du placement proposé</option>
+          <option value="resultat">Résultat du mouvement</option>
         </select>
       </div>
       {campagnes.length === 0 && <p className="hint">Aucune campagne de mouvement pour l'année scolaire sélectionnée.</p>}
       <p className="hint">
         {kind === "codification"
           ? "Informe chaque candidat de son code de priorité légal (A1 à E4) et de l'ancienneté retenue pour le départage."
-          : "Informe chaque candidat du poste obtenu par le calcul de placement, ou de son absence — toujours présenté comme une simulation, jamais la décision officielle de l'autorité académique."}
+          : "Communique à chaque candidat le résultat officiel à l'issue de la dernière CCMA/CCMI du mouvement : le poste qui lui est attribué, ou l'absence de poste."}
       </p>
 
       <div className="toolbar">
