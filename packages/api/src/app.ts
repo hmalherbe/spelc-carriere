@@ -21,6 +21,7 @@ import { reliquatsRouter } from "./routes/reliquats.js";
 import { reclassementsRouter } from "./routes/reclassements.js";
 import { saisiesManuellesRouter } from "./routes/saisiesManuelles.js";
 import { mouvementRouter } from "./routes/mouvement.js";
+import { mouvementMailingRouter } from "./routes/mouvementMailing.js";
 
 export function createApp() {
   const app = express();
@@ -55,6 +56,7 @@ export function createApp() {
   app.use("/reclassements", reclassementsRouter);
   app.use("/saisies-manuelles", saisiesManuellesRouter);
   app.use("/mouvement", mouvementRouter);
+  app.use("/mouvement-mailing", mouvementMailingRouter);
 
   app.use((req, res) => {
     res.status(404).json({ error: `Route inconnue: ${req.method} ${req.path}` });

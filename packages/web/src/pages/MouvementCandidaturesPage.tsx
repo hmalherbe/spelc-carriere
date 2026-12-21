@@ -26,6 +26,7 @@ export function MouvementCandidaturesPage() {
     ancienneteJours: "0",
     disciplineCode: "",
     disciplineLibelle: "",
+    email: "",
   });
 
   function load() {
@@ -69,9 +70,10 @@ export function MouvementCandidaturesPage() {
         ancienneteJours: Number(draft.ancienneteJours) || 0,
         disciplineCode: draft.disciplineCode || null,
         disciplineLibelle: draft.disciplineLibelle || null,
+        email: draft.email || null,
       });
       setShowAdd(false);
-      setDraft({ nomUsage: "", prenom: "", codePriorite: "B2", ancienneteJours: "0", disciplineCode: "", disciplineLibelle: "" });
+      setDraft({ nomUsage: "", prenom: "", codePriorite: "B2", ancienneteJours: "0", disciplineCode: "", disciplineLibelle: "", email: "" });
       load();
     } catch (e) {
       setError(String(e));
@@ -165,6 +167,10 @@ export function MouvementCandidaturesPage() {
                 Libellé discipline
                 <input value={draft.disciplineLibelle} onChange={(e) => setDraft((d) => ({ ...d, disciplineLibelle: e.target.value }))} />
               </label>
+              <label>
+                E-mail
+                <input type="email" value={draft.email} onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))} placeholder="adresse@exemple.fr" />
+              </label>
               <button type="submit">Créer</button>
             </form>
           )}
@@ -181,6 +187,7 @@ export function MouvementCandidaturesPage() {
                   <th>Discipline</th>
                   <th>Priorité</th>
                   <th>Ancienneté (j)</th>
+                  <th>E-mail</th>
                   <th>Vœux</th>
                   <th></th>
                 </tr>
@@ -193,6 +200,7 @@ export function MouvementCandidaturesPage() {
                     <td>{c.disciplineLibelle ?? c.disciplineCode ?? "—"}</td>
                     <td>{c.codePriorite}</td>
                     <td>{c.ancienneteJours}</td>
+                    <td>{c.email ?? <span className="hint">Aucune — voir l'onglet Mailing</span>}</td>
                     <td>
                       {c.voeux.length} vœu(x){" "}
                       <button type="button" className="secondary" onClick={() => openVoeux(c)}>

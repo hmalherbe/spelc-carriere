@@ -18,6 +18,7 @@ import { MouvementPage } from "./pages/MouvementPage.js";
 import { MouvementCandidaturesPage } from "./pages/MouvementCandidaturesPage.js";
 import { MouvementAvisPage } from "./pages/MouvementAvisPage.js";
 import { MouvementPlacementPage } from "./pages/MouvementPlacementPage.js";
+import { MouvementMailingPage } from "./pages/MouvementMailingPage.js";
 import { MouvementAlgorithmePage } from "./pages/MouvementAlgorithmePage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
 import { StatsPage } from "./pages/StatsPage.js";
@@ -68,6 +69,7 @@ export function App() {
         <Route path="mouvement/candidatures" element={<MouvementCandidaturesPage />} />
         <Route path="mouvement/avis" element={<MouvementAvisPage />} />
         <Route path="mouvement/placement" element={<MouvementPlacementPage />} />
+        <Route path="mouvement/mailing" element={<MouvementMailingPage />} />
         <Route path="mouvement/algorithme" element={<MouvementAlgorithmePage />} />
         <Route path="donnees-generales" element={<DonneesGeneralesPage />} />
         <Route path="parametres" element={<SettingsPage />} />

@@ -38,7 +38,7 @@ const HC_EXC_PATHS = [
 // fait, et elle est déjà portée par le sélecteur d'en-tête partagé (CommissionPicker ci-dessous) —
 // pas besoin d'un hook de sélection locale séparé comme pour HC/EXC (voir useCampagneSelection,
 // CampagneContext.tsx, qui s'en sert déjà exactement ainsi pour Mailing/Reliquats/Statistiques).
-const MOUVEMENT_PATHS = ["/mouvement", "/mouvement/candidatures", "/mouvement/avis", "/mouvement/placement", "/mouvement/algorithme"];
+const MOUVEMENT_PATHS = ["/mouvement", "/mouvement/candidatures", "/mouvement/avis", "/mouvement/placement", "/mouvement/algorithme", "/mouvement/mailing"];
 
 /**
  * Bandeau en tête de page indiquant dans laquelle des 4 "applications" de Suivi de la carrière on
@@ -352,6 +352,7 @@ export function Layout() {
           <NavLink to="/mouvement/avis">Avis des chefs d'établissement</NavLink>
           <NavLink to="/mouvement/placement">Placement proposé</NavLink>
           <NavLink to="/mouvement/algorithme">Algorithme du placement</NavLink>
+          <NavLink to="/mouvement/mailing">Mailing</NavLink>
         </nav>
       )}
       <main>

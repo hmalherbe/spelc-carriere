@@ -523,6 +523,10 @@ enum MailingStatus {
 enum MailingKind {
   RESULTAT
   RECLASSEMENT
+  // Mouvement des enseignants (2026-12-21) — deux mailings distincts, voir
+  // packages/api/src/mailing/mouvementCodificationTemplate.ts et mouvementResultatTemplate.ts.
+  MOUVEMENT_CODIFICATION
+  MOUVEMENT_RESULTAT
 }
 
 model MailingLog {
@@ -885,6 +889,10 @@ model CandidatureMouvement {
   // disciplineCode est comparé par l'algorithme de placement).
   disciplineLibelle   String?
   estEnseignantPublic Boolean      @default(false) // fiche de candidature spécifique (annexe 5/7), avis du recteur d'origine requis
+  // Saisie manuelle (aucun rapprochement adhérent/académique pour ce module, contrairement à
+  // l'échelon et HC/EXC — voir le plan de ce module) — éditable depuis l'écran Mailing, mêmes
+  // mailings (codification, résultat du placement) que l'onglet Mouvement envoie à ce candidat.
+  email               String?
 
   voeux        VoeuMouvement[]
   avis         AvisChefEtablissement[]

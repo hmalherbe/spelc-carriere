@@ -129,6 +129,7 @@ async function main() {
         ancienneteJours: randomInt(0, 10000),
         disciplineCode: discipline.code,
         disciplineLibelle: discipline.libelle,
+        email: `candidat${String(c).padStart(3, "0")}@example.org`,
       },
     });
     candidatures.push({ candidature, disciplineCode: discipline.code });

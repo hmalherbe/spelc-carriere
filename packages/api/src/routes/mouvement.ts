@@ -4,7 +4,7 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { requireAuth, requireRole } from "../auth/middleware.js";
 import { asyncHandler } from "../asyncHandler.js";
-import { parsePosteRecensementXlsx } from "@spelc/import";
+import { parsePosteRecensementXlsx, normalizeName } from "@spelc/import";
 import { computeMouvementPlacement, CODE_PRIORITE_ORDER, type CodePriorite } from "@spelc/domain";
 
 export const mouvementRouter = Router();
@@ -212,7 +212,28 @@ const candidatureSchema = z.object({
   disciplineCode: z.string().nullable().optional(),
   disciplineLibelle: z.string().nullable().optional(),
   estEnseignantPublic: z.boolean().optional(),
+  email: z.string().email().nullable().optional(),
 });
+
+/** Associe cette candidature à un Teacher stable — nécessaire pour envoyer un mailing (MailingLog
+ * exige un teacherId, voir schema.prisma) — en réutilisant un Teacher déjà créé pour le même nom
+ * normalisé (une autre candidature de mouvement, ou un import échelon/HC-EXC), sinon un nouveau
+ * Teacher vide. Même principe que l'import HC/EXC (routes/imports.ts) : identité stable par nom
+ * normalisé, pas de rapprochement adhérent pour ce module (voir le plan de ce module). Exporté pour
+ * être réutilisé par mouvementMailing.ts (rattrapage paresseux des candidatures créées avant
+ * l'ajout de ce champ). */
+export async function resolveOrCreateTeacherForCandidature(nomUsage: string, prenom: string): Promise<string> {
+  const nomNorm = normalizeName(nomUsage);
+  const prenomNorm = normalizeName(prenom);
+  const candidatesAvecTeacher = await prisma.candidatureMouvement.findMany({
+    where: { teacherId: { not: null } },
+    select: { teacherId: true, nomUsage: true, prenom: true },
+  });
+  const match = candidatesAvecTeacher.find((c) => normalizeName(c.nomUsage) === nomNorm && normalizeName(c.prenom) === prenomNorm);
+  if (match) return match.teacherId!;
+  const teacher = await prisma.teacher.create({ data: {} });
+  return teacher.id;
+}
 
 mouvementRouter.post(
   "/candidatures",
@@ -226,7 +247,8 @@ mouvementRouter.post(
     const check = await requireMouvementCampagne(campagneId);
     if (!("campagne" in check)) return res.status(check.status).json({ error: check.error });
 
-    const candidature = await prisma.candidatureMouvement.create({ data: { campagneId, ...parsed.data } });
+    const teacherId = await resolveOrCreateTeacherForCandidature(parsed.data.nomUsage, parsed.data.prenom);
+    const candidature = await prisma.candidatureMouvement.create({ data: { campagneId, teacherId, ...parsed.data } });
     res.status(201).json(candidature);
   }),
 );

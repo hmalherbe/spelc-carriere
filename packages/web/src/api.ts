@@ -182,6 +182,7 @@ export interface CandidatureMouvement {
   disciplineCode: string | null;
   disciplineLibelle: string | null;
   estEnseignantPublic: boolean;
+  email: string | null;
   voeux: VoeuMouvement[];
 }
 
@@ -194,6 +195,27 @@ export interface AvisChefEtablissement {
   motifRefus: string | null;
   poste: Poste;
   candidature: { id: string; nomUsage: string; prenom: string; codePriorite: CodePriorite };
+}
+
+export type MouvementMailingKind = "codification" | "resultat";
+
+export interface MouvementMailingRecipient {
+  candidatureId: string;
+  teacherId: string;
+  nomUsage: string;
+  prenom: string;
+  email: string | null;
+  codePriorite: CodePriorite;
+  ancienneteJours: number;
+  poste: { etablissementNom: string; numeroPoste: string; disciplineLibelle: string | null } | null;
+  lastStatus: string | null;
+}
+
+export interface MouvementMailingSendResult {
+  sent: number;
+  failed: number;
+  results: { candidatureId: string; nomUsage: string; prenom: string; email: string | null; status: "SENT" | "FAILED"; error?: string }[];
+  testMode: boolean;
 }
 
 export interface AffectationMouvement {
@@ -955,6 +977,7 @@ export const api = {
       disciplineCode?: string | null;
       disciplineLibelle?: string | null;
       estEnseignantPublic?: boolean;
+      email?: string | null;
     },
   ) => request<CandidatureMouvement>("/mouvement/candidatures", { method: "POST", body: JSON.stringify({ campagneId, ...data }) }),
   updateMouvementCandidature: (
@@ -967,6 +990,7 @@ export const api = {
       disciplineCode: string | null;
       disciplineLibelle: string | null;
       estEnseignantPublic: boolean;
+      email: string | null;
     }>,
   ) => request<CandidatureMouvement>(`/mouvement/candidatures/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteMouvementCandidature: (id: string) => request<void>(`/mouvement/candidatures/${id}`, { method: "DELETE" }),
@@ -983,4 +1007,18 @@ export const api = {
   mouvementPlacement: (campagneId: string) => request<AffectationMouvement[]>(`/mouvement/placement?campagneId=${campagneId}`),
   updateMouvementAffectation: (id: string, data: Partial<{ statut: AffectationMouvement["statut"]; candidatureId: string }>) =>
     request<AffectationMouvement>(`/mouvement/placement/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+
+  // --- Mailing Mouvement des enseignants ---
+  mouvementMailingEligible: (campagneId: string, kind: MouvementMailingKind) =>
+    request<MouvementMailingRecipient[]>(`/mouvement-mailing/eligible?campagneId=${campagneId}&kind=${kind}`),
+  mouvementMailingPreview: (campagneId: string, candidatureId: string, kind: MouvementMailingKind) =>
+    request<MailingPreview>(`/mouvement-mailing/preview?campagneId=${campagneId}&candidatureId=${candidatureId}&kind=${kind}`),
+  mouvementMailingLog: (campagneId: string, kind: MouvementMailingKind) =>
+    request<MailingLogEntry[]>(`/mouvement-mailing/log?campagneId=${campagneId}&kind=${kind}`),
+  mouvementMailingSend: (campagneId: string, kind: MouvementMailingKind, candidatureIds?: string[]) =>
+    request<MouvementMailingSendResult>("/mouvement-mailing/send", { method: "POST", body: JSON.stringify({ campagneId, kind, candidatureIds }) }),
+  mouvementMailingPdf: (campagneId: string, kind: MouvementMailingKind, candidatureIds: string[]) =>
+    requestBlob("/mouvement-mailing/pdf", { method: "POST", body: JSON.stringify({ campagneId, kind, candidatureIds }) }),
+  mouvementMailingText: (campagneId: string, kind: MouvementMailingKind, candidatureIds: string[]) =>
+    requestBlob("/mouvement-mailing/text", { method: "POST", body: JSON.stringify({ campagneId, kind, candidatureIds }) }),
 };
