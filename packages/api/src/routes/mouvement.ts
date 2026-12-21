@@ -357,7 +357,7 @@ mouvementRouter.post(
         disciplineCode: c.disciplineCode,
       })),
       voeux.map((v) => ({ candidatureId: v.candidatureId, rang: v.rang, posteId: v.posteId })),
-      avis.map((a) => ({ posteId: a.posteId, candidatureId: a.candidatureId, avis: a.avis })),
+      avis.map((a) => ({ posteId: a.posteId, candidatureId: a.candidatureId, avis: a.avis, classement: a.classement })),
     );
 
     // Ne touche jamais une ligne corrigée à la main (manuel: true) — seules les lignes calculées
