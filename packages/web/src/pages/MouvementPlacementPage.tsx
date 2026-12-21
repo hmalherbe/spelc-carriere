@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type AffectationMouvement } from "../api.js";
+import { api, type AffectationMouvement, type CandidatureMouvement } from "../api.js";
 import { useCampagneSelection } from "../CampagneContext.js";
 import { formatPrenom } from "../format.js";
 
@@ -19,6 +19,7 @@ export function MouvementPlacementPage() {
   const { candidates: campagnes, campagneId } = useCampagneSelection(["MOUVEMENT"]);
 
   const [affectations, setAffectations] = useState<AffectationMouvement[]>([]);
+  const [candidatures, setCandidatures] = useState<CandidatureMouvement[]>([]);
   const [loading, setLoading] = useState(false);
   const [computing, setComputing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,12 +35,15 @@ export function MouvementPlacementPage() {
   function load() {
     if (!campagneId) {
       setAffectations([]);
+      setCandidatures([]);
       return;
     }
     setLoading(true);
-    api
-      .mouvementPlacement(campagneId)
-      .then(setAffectations)
+    Promise.all([api.mouvementPlacement(campagneId), api.mouvementCandidatures(campagneId)])
+      .then(([a, c]) => {
+        setAffectations(a);
+        setCandidatures(c);
+      })
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
   }
@@ -67,6 +71,33 @@ export function MouvementPlacementPage() {
     const set = new Set(affectations.map((a) => a.candidature.codePriorite));
     return [...set].sort();
   }, [affectations]);
+
+  // Pour chaque candidat, les (poste, établissement) où il est déjà retenu — sert à exclure, dans
+  // la liste déroulante "Candidat" d'une ligne, quiconque est déjà proposé sur un AUTRE
+  // établissement (voir candidatsSelectionnablesPour ci-dessous ; un même candidat sur 2 postes du
+  // MÊME établissement reste autorisé, cas explicitement demandé par l'union, 2026-12-21).
+  const etablissementsParCandidat = useMemo(() => {
+    const map = new Map<string, { posteId: string; etablissementId: string }[]>();
+    for (const a of affectations) {
+      const liste = map.get(a.candidature.id) ?? [];
+      liste.push({ posteId: a.posteId, etablissementId: a.poste.etablissement.codeUai });
+      map.set(a.candidature.id, liste);
+    }
+    return map;
+  }, [affectations]);
+
+  function candidatsSelectionnablesPour(affectation: AffectationMouvement): CandidatureMouvement[] {
+    const disciplinePoste = affectation.poste.disciplineCode;
+    return candidatures.filter((c) => {
+      if (c.id === affectation.candidature.id) return true; // toujours garder la valeur actuelle
+      if (disciplinePoste && c.disciplineCode && c.disciplineCode !== disciplinePoste) return false;
+      const ailleurs = etablissementsParCandidat.get(c.id) ?? [];
+      const dejaAilleurs = ailleurs.some(
+        (p) => p.posteId !== affectation.posteId && p.etablissementId !== affectation.poste.etablissement.codeUai,
+      );
+      return !dejaAilleurs;
+    });
+  }
 
   const affectationsFiltrees = useMemo(() => {
     const etabQuery = etablissementFilter.trim().toLowerCase();
@@ -100,8 +131,18 @@ export function MouvementPlacementPage() {
   }
 
   async function updateStatut(id: string, statut: AffectationMouvement["statut"]) {
-    await api.updateMouvementAffectation(id, statut);
+    await api.updateMouvementAffectation(id, { statut });
     load();
+  }
+
+  async function updateCandidat(id: string, candidatureId: string) {
+    setError(null);
+    try {
+      await api.updateMouvementAffectation(id, { candidatureId });
+      load();
+    } catch (e) {
+      setError(String(e));
+    }
   }
 
   return (
@@ -222,7 +263,13 @@ export function MouvementPlacementPage() {
                         {a.poste.etablissement.nom} — poste {a.poste.numeroPoste}
                       </td>
                       <td>
-                        {a.candidature.nomUsage} {formatPrenom(a.candidature.prenom)}
+                        <select value={a.candidature.id} onChange={(e) => updateCandidat(a.id, e.target.value)}>
+                          {candidatsSelectionnablesPour(a).map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.nomUsage} {formatPrenom(c.prenom)} ({c.codePriorite})
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td>{a.candidature.codePriorite}</td>
                       <td>{a.rangPriorite}</td>

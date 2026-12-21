@@ -981,6 +981,6 @@ export const api = {
   computeMouvementPlacement: (campagneId: string) =>
     request<{ placed: number; postesNonPourvus: number }>(`/mouvement/placement/compute?campagneId=${campagneId}`, { method: "POST" }),
   mouvementPlacement: (campagneId: string) => request<AffectationMouvement[]>(`/mouvement/placement?campagneId=${campagneId}`),
-  updateMouvementAffectation: (id: string, statut: AffectationMouvement["statut"]) =>
-    request<AffectationMouvement>(`/mouvement/placement/${id}`, { method: "PATCH", body: JSON.stringify({ statut }) }),
+  updateMouvementAffectation: (id: string, data: Partial<{ statut: AffectationMouvement["statut"]; candidatureId: string }>) =>
+    request<AffectationMouvement>(`/mouvement/placement/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
 };

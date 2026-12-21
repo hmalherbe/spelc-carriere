@@ -360,6 +360,19 @@ mouvementRouter.post(
       avis.map((a) => ({ posteId: a.posteId, candidatureId: a.candidatureId, avis: a.avis, classement: a.classement })),
     );
 
+    // Un poste déjà pourvu à la main (ex. placement manuel depuis l'écran Placement proposé, voir
+    // PATCH /placement/:id) ne doit JAMAIS recevoir une seconde ligne proposée par le calcul : la
+    // ligne manuelle n'est pas effacée (manuel: true, voir deleteMany ci-dessous), mais sans ce
+    // filtre le résultat du calcul pour ce même poste — un (posteId, candidatureId) différent de la
+    // ligne manuelle — passerait quand même le `skipDuplicates` (la contrainte unique porte sur la
+    // PAIRE, pas sur le posteId seul) et créerait une 2e ligne concurrente pour le même poste.
+    const postesAvecCorrectionManuelle = new Set(
+      (await prisma.affectationMouvement.findMany({ where: { manuel: true, poste: { campagneId } }, select: { posteId: true } })).map(
+        (a) => a.posteId,
+      ),
+    );
+    const resultatAInserer = resultat.filter((r) => !postesAvecCorrectionManuelle.has(r.posteId));
+
     // Ne touche jamais une ligne corrigée à la main (manuel: true) — seules les lignes calculées
     // (manuel: false) sont effacées puis régénérées à chaque appel. `skipDuplicates` : le calcul
     // peut proposer à nouveau exactement le (poste, candidat) d'une ligne manuelle déjà en place
@@ -369,12 +382,12 @@ mouvementRouter.post(
     await prisma.$transaction([
       prisma.affectationMouvement.deleteMany({ where: { manuel: false, poste: { campagneId } } }),
       prisma.affectationMouvement.createMany({
-        data: resultat.map((r) => ({ posteId: r.posteId, candidatureId: r.candidatureId, rangPriorite: r.rangPriorite })),
+        data: resultatAInserer.map((r) => ({ posteId: r.posteId, candidatureId: r.candidatureId, rangPriorite: r.rangPriorite })),
         skipDuplicates: true,
       }),
     ]);
 
-    res.json({ placed: resultat.length, postesNonPourvus: postes.length - resultat.length });
+    res.json({ placed: resultatAInserer.length + postesAvecCorrectionManuelle.size, postesNonPourvus: postes.length - resultatAInserer.length - postesAvecCorrectionManuelle.size });
   }),
 );
 
@@ -395,6 +408,11 @@ mouvementRouter.get(
 
 const affectationUpdateSchema = z.object({
   statut: z.enum(["PROPOSE_ALGO", "RETENU_CCMA", "ACCEPTE", "REFUSE", "NOTIFIE"]).optional(),
+  // Placement manuel : remplace le candidat retenu pour ce poste (voir MouvementPlacementPage.tsx,
+  // la liste déroulante "Candidat"), par exemple quand l'union veut proposer quelqu'un d'autre que
+  // le calcul. Validé ci-dessous : même campagne, et jamais le même candidat sur 2 établissements
+  // différents à la fois.
+  candidatureId: z.string().min(1).optional(),
 });
 
 mouvementRouter.patch(
@@ -403,6 +421,30 @@ mouvementRouter.patch(
   asyncHandler(async (req, res) => {
     const parsed = affectationUpdateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Corps de requête invalide", details: parsed.error.flatten() });
+
+    const existante = await prisma.affectationMouvement.findUnique({ where: { id: req.params.id }, include: { poste: true } });
+    if (!existante) return res.status(404).json({ error: "Affectation introuvable" });
+
+    if (parsed.data.candidatureId && parsed.data.candidatureId !== existante.candidatureId) {
+      const candidat = await prisma.candidatureMouvement.findUnique({ where: { id: parsed.data.candidatureId } });
+      if (!candidat) return res.status(404).json({ error: "Candidat introuvable" });
+      if (candidat.campagneId !== existante.poste.campagneId) {
+        return res.status(400).json({ error: "Ce candidat n'appartient pas à la même campagne que ce poste." });
+      }
+      // Un même candidat ne doit jamais être proposé sur 2 établissements différents en même
+      // temps — confirmé par l'union (2026-12-21). Il peut en revanche détenir 2 postes du MÊME
+      // établissement (cas littéralement demandé, ex. un mi-temps réparti sur 2 services).
+      const autrePosteMemeCandidat = await prisma.affectationMouvement.findFirst({
+        where: { candidatureId: parsed.data.candidatureId, posteId: { not: existante.posteId } },
+        include: { poste: true },
+      });
+      if (autrePosteMemeCandidat && autrePosteMemeCandidat.poste.etablissementId !== existante.poste.etablissementId) {
+        return res.status(400).json({
+          error: `${candidat.nomUsage} ${candidat.prenom} est déjà proposé(e) sur un autre établissement — retirez d'abord cette autre proposition.`,
+        });
+      }
+    }
+
     // Toute correction manuelle depuis cet écran marque la ligne `manuel: true` — survit au
     // prochain recalcul plutôt que d'être effacée comme une ligne purement calculée.
     const affectation = await prisma.affectationMouvement.update({
