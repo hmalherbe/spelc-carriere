@@ -10,8 +10,11 @@ export function MouvementAlgorithmePage() {
           d'établissement gardent la main, et chaque ligne reste corrigeable à la main sans être écrasée par un recalcul.
         </p>
         <p>
-          Pour chaque candidat non encore placé, l'algorithme examine ses vœux dans l'ordre déclaré et tente de l'affecter au
-          premier poste encore accessible. Quand plusieurs candidats se disputent le même poste, les critères ci-dessous
+          Pour chaque candidat n'ayant pas encore atteint sa quotité de référence (15h agrégé, 18h certifié, 20h EPS, 36h
+          documentaliste — voir l'onglet "Candidatures &amp; vœux"), l'algorithme examine ses vœux dans l'ordre déclaré et tente
+          de l'affecter au premier poste encore accessible, <strong>sans jamais dépasser</strong> sa quotité de référence : un
+          candidat peut ainsi obtenir plusieurs postes (service partagé entre établissements) tant que la somme de leurs quotités
+          horaires reste dans sa limite. Quand plusieurs candidats se disputent le même poste, les critères ci-dessous
           s'appliquent, <strong>dans cet ordre</strong> — un critère plus haut dans la liste l'emporte toujours sur les suivants.
         </p>
       </section>
@@ -30,6 +33,11 @@ export function MouvementAlgorithmePage() {
           <li>
             <strong>Avis défavorable</strong> — un avis Défavorable du chef d'établissement sur ce (poste, candidat) précis
             exclut ce poste pour ce candidat ; il se reporte sur son vœu suivant.
+          </li>
+          <li>
+            <strong>Quotité horaire</strong> — un poste dont la quotité horaire dépasserait la quotité de référence encore
+            disponible pour ce candidat (compte tenu des postes qu'il détient déjà) n'est jamais proposé ; il se reporte sur son
+            vœu suivant.
           </li>
         </ol>
       </section>
@@ -61,6 +69,20 @@ export function MouvementAlgorithmePage() {
           Le classement étant propre à chaque (poste, candidat) — un même candidat peut être classé différemment par deux chefs
           d'établissement pour deux de ses vœux — une dérogation accordée sur un poste peut reporter en cascade un candidat déjà
           provisoirement retenu ailleurs sur un autre de ses vœux.
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>Complément de service hors vœu (service partagé)</h2>
+        <p>
+          Une fois tous ses vœux épuisés, si un candidat n'a toujours pas atteint sa quotité de référence, l'algorithme lui
+          propose en complément le poste compatible restant le plus proche géographiquement (à vol d'oiseau, coordonnées GPS
+          saisies à la main dans l'onglet "Postes") de son ou ses poste(s) déjà obtenu(s) — un poste qu'il n'avait{" "}
+          <strong>pas</strong> demandé en vœu. Signalé par le badge "Complément" dans l'onglet "Placement proposé". Si aucune
+          coordonnée n'est connue pour un établissement, il reste éligible en complément, simplement jamais préféré
+          géographiquement à un autre dont la distance est connue. Un candidat reste sur une quotité partielle si ni ses vœux ni
+          aucun complément compatible ne suffisent à l'atteindre — jamais forcé sur un poste incompatible (discipline, réservé,
+          avis défavorable).
         </p>
       </section>
     </div>

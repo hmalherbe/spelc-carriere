@@ -792,6 +792,14 @@ model Etablissement {
   nom         String
   commune     String?
   departement String?
+  // Coordonnées GPS, saisies à la main (aucun géocodage automatique disponible — voir le plan de ce
+  // module) — utilisées par computeMouvementPlacement (@spelc/domain) pour rapprocher
+  // géographiquement les compléments de service hors vœu d'un même candidat (service partagé entre
+  // établissements, confirmé par l'union, 2026-12-21). Nullable : un établissement sans coordonnées
+  // reste éligible en complément, simplement jamais préféré géographiquement à un autre dont la
+  // distance est connue (voir mouvementPlacement.ts's haversineKm).
+  latitude    Float?
+  longitude   Float?
 
   postes Poste[]
 }
@@ -822,7 +830,12 @@ model Poste {
   // champs — réutilisée telle quelle, pas de nouveau couple de champs inventé.
   disciplineCode           String?
   disciplineLibelle        String?
-  quotite                  Float // 1 = temps plein, 0.5 = mi-temps...
+  // Quotité horaire hebdomadaire du poste, en heures (confirmé par l'union, 2026-12-21 : un poste
+  // n'est pas toujours un service complet — ex. 6h, 9h — destiné à se combiner avec d'autres postes
+  // pour atteindre la quotité de référence d'un candidat, voir CandidatureMouvement.quotiteReferenceHeures
+  // et computeMouvementPlacement, @spelc/domain). Anciennement une fraction (1 = temps plein) —
+  // migré en heures, ce module n'ayant pas encore de données réelles en production (2026-12-21).
+  quotiteHeures            Float
   statut                   PosteStatut
   motif                    String? // texte libre : retraite, mutation, création de poste...
   // "réservés pour la nomination d'un chef d'établissement" (texte exact des circulaires) — un
@@ -888,6 +901,12 @@ model CandidatureMouvement {
   // disciplines ; confirmé par l'union, 2026-12-21). Ne participe à aucun calcul (seul
   // disciplineCode est comparé par l'algorithme de placement).
   disciplineLibelle   String?
+  // Obligation réglementaire de service de ce candidat, en heures (15h agrégé, 18h certifié, 20h
+  // EPS, 36h documentaliste — confirmé par l'union, 2026-12-21, voir inferQuotiteReferenceHeures,
+  // @spelc/domain, pour la valeur par défaut suggérée). computeMouvementPlacement peut lui attribuer
+  // PLUSIEURS postes dont la somme des quotiteHeures ne dépasse jamais cette valeur (service
+  // partagé) — toujours éditable à la main, l'inférence automatique n'étant qu'une suggestion.
+  quotiteReferenceHeures Int
   estEnseignantPublic Boolean      @default(false) // fiche de candidature spécifique (annexe 5/7), avis du recteur d'origine requis
   // Saisie manuelle (aucun rapprochement adhérent/académique pour ce module, contrairement à
   // l'échelon et HC/EXC — voir le plan de ce module) — éditable depuis l'écran Mailing, mêmes
@@ -961,6 +980,11 @@ model AffectationMouvement {
 
   statut       AffectationStatut @default(PROPOSE_ALGO)
   rangPriorite Int // rang global de priorité du candidat au moment du calcul, pour audit/affichage
+  // true si ce poste n'était PAS dans les vœux déclarés du candidat — un complément de service
+  // (service partagé) proposé par l'algorithme pour compléter sa quotité de référence, au plus près
+  // géographiquement (voir computeMouvementPlacement, @spelc/domain). Affiché distinctement à
+  // l'écran Placement proposé pour ne pas le confondre avec un vœu explicite.
+  horsVoeu     Boolean           @default(false)
   manuel       Boolean           @default(false)
   updatedAt    DateTime          @updatedAt
 

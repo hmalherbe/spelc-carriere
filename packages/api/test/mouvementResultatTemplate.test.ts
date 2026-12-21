@@ -12,7 +12,7 @@ const BASE: MouvementResultatContext = {
   t1Text: null,
   logoDataUrl: null,
   socialLinks: [],
-  poste: null,
+  postes: [],
 };
 
 describe("buildMouvementResultatEmail", () => {
@@ -29,11 +29,26 @@ describe("buildMouvementResultatEmail", () => {
   it("announces the poste obtained when one exists", () => {
     const { html } = buildMouvementResultatEmail({
       ...BASE,
-      poste: { etablissementNom: "Collège Test Beta", numeroPoste: "4", disciplineLibelle: "Anglais" },
+      postes: [{ etablissementNom: "Collège Test Beta", numeroPoste: "4", disciplineLibelle: "Anglais", quotiteHeures: 18 }],
     });
     expect(html).toContain("Collège Test Beta — poste 4");
     expect(html).toContain("(Anglais)");
+    expect(html).toContain("18h");
     expect(html).not.toContain("Aucun poste ne vous a été attribué");
+  });
+
+  it("annonce un service partagé (plusieurs postes) avec le total d'heures", () => {
+    const { html } = buildMouvementResultatEmail({
+      ...BASE,
+      postes: [
+        { etablissementNom: "Collège Test Alpha", numeroPoste: "1", disciplineLibelle: "Anglais", quotiteHeures: 9 },
+        { etablissementNom: "Collège Test Beta", numeroPoste: "4", disciplineLibelle: "Anglais", quotiteHeures: 9 },
+      ],
+    });
+    expect(html).toContain("service partagé");
+    expect(html).toContain("18h au total");
+    expect(html).toContain("Collège Test Alpha — poste 1");
+    expect(html).toContain("Collège Test Beta — poste 4");
   });
 
   it("announces no poste obtained when none exists", () => {
@@ -49,7 +64,10 @@ describe("buildMouvementResultatEmail", () => {
   });
 
   it("omits the discipline parenthesis when none is known", () => {
-    const { html } = buildMouvementResultatEmail({ ...BASE, poste: { etablissementNom: "Collège Test Beta", numeroPoste: "4", disciplineLibelle: null } });
-    expect(html).toContain("Collège Test Beta — poste 4</strong>.");
+    const { html } = buildMouvementResultatEmail({
+      ...BASE,
+      postes: [{ etablissementNom: "Collège Test Beta", numeroPoste: "4", disciplineLibelle: null, quotiteHeures: 18 }],
+    });
+    expect(html).toContain("Collège Test Beta — poste 4</strong> — 18h.");
   });
 });

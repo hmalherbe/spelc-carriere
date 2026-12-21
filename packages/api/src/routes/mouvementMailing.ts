@@ -26,7 +26,7 @@ interface Recipient {
   email: string | null;
   codePriorite: CodePriorite;
   ancienneteJours: number;
-  poste: { etablissementNom: string; numeroPoste: string; disciplineLibelle: string | null } | null;
+  postes: { etablissementNom: string; numeroPoste: string; disciplineLibelle: string | null; quotiteHeures: number }[];
   lastStatus: string | null;
 }
 
@@ -55,7 +55,12 @@ async function mouvementRecipients(
     where: { poste: { campagneId } },
     include: { poste: { include: { etablissement: true } } },
   });
-  const affectationByCandidatureId = new Map(affectations.map((a) => [a.candidatureId, a]));
+  const affectationsByCandidatureId = new Map<string, typeof affectations>();
+  for (const a of affectations) {
+    const liste = affectationsByCandidatureId.get(a.candidatureId) ?? [];
+    liste.push(a);
+    affectationsByCandidatureId.set(a.candidatureId, liste);
+  }
 
   const logs = await prisma.mailingLog.findMany({ where: { campagneId, kind: mailingKind } });
   const logByTeacherId = new Map(logs.map((l) => [l.teacherId, l]));
@@ -65,7 +70,7 @@ async function mouvementRecipients(
     const teacherId = c.teacherId ?? (await resolveOrCreateTeacherForCandidature(c.nomUsage, c.prenom));
     if (!c.teacherId) await prisma.candidatureMouvement.update({ where: { id: c.id }, data: { teacherId } });
 
-    const affectation = affectationByCandidatureId.get(c.id);
+    const mesAffectations = affectationsByCandidatureId.get(c.id) ?? [];
     rows.push({
       candidatureId: c.id,
       teacherId,
@@ -74,9 +79,12 @@ async function mouvementRecipients(
       email: c.email,
       codePriorite: c.codePriorite as CodePriorite,
       ancienneteJours: c.ancienneteJours,
-      poste: affectation
-        ? { etablissementNom: affectation.poste.etablissement.nom, numeroPoste: affectation.poste.numeroPoste, disciplineLibelle: affectation.poste.disciplineLibelle }
-        : null,
+      postes: mesAffectations.map((a) => ({
+        etablissementNom: a.poste.etablissement.nom,
+        numeroPoste: a.poste.numeroPoste,
+        disciplineLibelle: a.poste.disciplineLibelle,
+        quotiteHeures: a.poste.quotiteHeures,
+      })),
       lastStatus: logByTeacherId.get(teacherId)?.status ?? null,
     });
   }
@@ -128,7 +136,7 @@ function buildEmail(
         commission,
         dateCcma: dateCcma ? dateCcma.toISOString() : null,
         ...shared,
-        poste: r.poste,
+        postes: r.postes,
       })
     : buildMouvementCodificationEmail({
         civilite: null,

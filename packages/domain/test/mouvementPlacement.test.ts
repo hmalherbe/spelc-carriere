@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { computeMouvementPlacement, type MouvementAvis, type MouvementCandidature, type MouvementPoste, type MouvementVoeu } from "../src/calculations/mouvementPlacement.js";
+import {
+  computeMouvementPlacement,
+  inferQuotiteReferenceHeures,
+  type MouvementAvis,
+  type MouvementCandidature,
+  type MouvementEtablissement,
+  type MouvementPoste,
+  type MouvementVoeu,
+} from "../src/calculations/mouvementPlacement.js";
 
 function poste(id: string, overrides: Partial<MouvementPoste> = {}): MouvementPoste {
-  return { id, disciplineCode: null, reserveChefEtablissement: false, ...overrides };
+  return { id, etablissementId: `E-${id}`, disciplineCode: null, reserveChefEtablissement: false, quotiteHeures: 18, ...overrides };
 }
 
 function candidature(id: string, overrides: Partial<MouvementCandidature> = {}): MouvementCandidature {
-  return { id, codePriorite: "B2", ancienneteJours: 0, disciplineCode: null, ...overrides };
+  return { id, codePriorite: "B2", ancienneteJours: 0, disciplineCode: null, quotiteReferenceHeures: 18, ...overrides };
 }
 
 function avisPair(posteId: string, candidatureId: string, overrides: Partial<MouvementAvis> = {}): MouvementAvis {
@@ -16,7 +24,7 @@ function avisPair(posteId: string, candidatureId: string, overrides: Partial<Mou
 describe("computeMouvementPlacement", () => {
   it("places the single candidate who wants the single poste", () => {
     const result = computeMouvementPlacement([poste("P1")], [candidature("C1")], [{ candidatureId: "C1", rang: 1, posteId: "P1" }], []);
-    expect(result).toEqual([{ posteId: "P1", candidatureId: "C1", rangPriorite: 1 }]);
+    expect(result).toEqual([{ posteId: "P1", candidatureId: "C1", rangPriorite: 1, horsVoeu: false }]);
   });
 
   it("gives the poste to the candidate with the better (lower) code de priorité, regardless of ancienneté", () => {
@@ -29,7 +37,7 @@ describe("computeMouvementPlacement", () => {
       ],
       [],
     );
-    expect(result).toEqual([{ posteId: "P1", candidatureId: "C_A2", rangPriorite: 1 }]);
+    expect(result).toEqual([{ posteId: "P1", candidatureId: "C_A2", rangPriorite: 1, horsVoeu: false }]);
   });
 
   it("breaks a tie on the same code de priorité by ancienneté, highest first, when no classement is given", () => {
@@ -42,7 +50,7 @@ describe("computeMouvementPlacement", () => {
       ],
       [],
     );
-    expect(result).toEqual([{ posteId: "P1", candidatureId: "C_ancien", rangPriorite: 1 }]);
+    expect(result).toEqual([{ posteId: "P1", candidatureId: "C_ancien", rangPriorite: 1, horsVoeu: false }]);
   });
 
   it("falls back to a candidate's next vœu once their first choice is already taken by a higher-priority candidate", () => {
@@ -57,8 +65,8 @@ describe("computeMouvementPlacement", () => {
       voeux,
       [],
     );
-    expect(result).toContainEqual({ posteId: "P1", candidatureId: "C_A1", rangPriorite: 1 });
-    expect(result).toContainEqual({ posteId: "P2", candidatureId: "C_B1", rangPriorite: 2 });
+    expect(result).toContainEqual({ posteId: "P1", candidatureId: "C_A1", rangPriorite: 1, horsVoeu: false });
+    expect(result).toContainEqual({ posteId: "P2", candidatureId: "C_B1", rangPriorite: 2, horsVoeu: false });
   });
 
   it("never proposes a poste marked réservé pour la nomination d'un chef d'établissement", () => {
@@ -82,7 +90,7 @@ describe("computeMouvementPlacement", () => {
       ],
       avis,
     );
-    expect(result).toEqual([{ posteId: "P2", candidatureId: "C1", rangPriorite: 1 }]);
+    expect(result).toEqual([{ posteId: "P2", candidatureId: "C1", rangPriorite: 1, horsVoeu: false }]);
   });
 
   it("never matches a candidate to a poste of a different discipline when both are known", () => {
@@ -122,7 +130,7 @@ describe("computeMouvementPlacement", () => {
         ],
         avis,
       );
-      expect(result).toEqual([{ posteId: "P1", candidatureId: "C_jeune", rangPriorite: 2 }]);
+      expect(result).toEqual([{ posteId: "P1", candidatureId: "C_jeune", rangPriorite: 2, horsVoeu: false }]);
     });
 
     it("ne fait jamais gagner un candidat de code de priorité inférieur, même très bien classé par le chef", () => {
@@ -136,7 +144,7 @@ describe("computeMouvementPlacement", () => {
         ],
         avis,
       );
-      expect(result).toEqual([{ posteId: "P1", candidatureId: "C_A2", rangPriorite: 1 }]);
+      expect(result).toEqual([{ posteId: "P1", candidatureId: "C_A2", rangPriorite: 1, horsVoeu: false }]);
     });
 
     it("un classement renseigné l'emporte sur son absence (même code de priorité)", () => {
@@ -153,7 +161,7 @@ describe("computeMouvementPlacement", () => {
       // rangPriorite reflète le rang global par ancienneté (indépendant du classement, voir son doc
       // comment) : C_sans_classement a bien plus d'ancienneté, donc un meilleur rangPriorite — mais
       // c'est C_classe qui obtient le poste, le classement l'ayant emporté.
-      expect(result).toEqual([{ posteId: "P1", candidatureId: "C_classe", rangPriorite: 2 }]);
+      expect(result).toEqual([{ posteId: "P1", candidatureId: "C_classe", rangPriorite: 2, horsVoeu: false }]);
     });
 
     it("une dérogation sur un poste peut déplacer en cascade un candidat déjà provisoirement retenu ailleurs (aucun tri global ne peut remplacer ce calcul)", () => {
@@ -183,5 +191,121 @@ describe("computeMouvementPlacement", () => {
       expect(result).toContainEqual(expect.objectContaining({ posteId: "P2", candidatureId: "C_X" }));
       expect(result).toHaveLength(2); // C_Z n'est finalement pas placé
     });
+  });
+
+  describe("quotité horaire répartie sur plusieurs postes (service partagé)", () => {
+    it("combine deux vœux de 9h pour atteindre une quotité de référence de 18h", () => {
+      const result = computeMouvementPlacement(
+        [poste("P1", { quotiteHeures: 9 }), poste("P2", { quotiteHeures: 9 })],
+        [candidature("C1", { quotiteReferenceHeures: 18 })],
+        [
+          { candidatureId: "C1", rang: 1, posteId: "P1" },
+          { candidatureId: "C1", rang: 2, posteId: "P2" },
+        ],
+        [],
+      );
+      expect(result).toHaveLength(2);
+      expect(result).toContainEqual({ posteId: "P1", candidatureId: "C1", rangPriorite: 1, horsVoeu: false });
+      expect(result).toContainEqual({ posteId: "P2", candidatureId: "C1", rangPriorite: 1, horsVoeu: false });
+    });
+
+    it("ne dépasse jamais la quotité de référence : passe un vœu trop grand pour tenter le suivant qui tient dans la capacité restante", () => {
+      const result = computeMouvementPlacement(
+        [poste("P1", { quotiteHeures: 12 }), poste("P2", { quotiteHeures: 12 }), poste("P3", { quotiteHeures: 6 })],
+        [candidature("C1", { quotiteReferenceHeures: 18 })],
+        [
+          { candidatureId: "C1", rang: 1, posteId: "P1" }, // 12h, pris
+          { candidatureId: "C1", rang: 2, posteId: "P2" }, // 12h, dépasserait 18h (12+12=24) -> ignoré
+          { candidatureId: "C1", rang: 3, posteId: "P3" }, // 6h, 12+6=18 -> pris
+        ],
+        [],
+      );
+      expect(result).toHaveLength(2);
+      expect(result.map((r) => r.posteId).sort()).toEqual(["P1", "P3"]);
+      expect(result.every((r) => r.candidatureId === "C1")).toBe(true);
+    });
+
+    it("reste sur une quotité partielle si ses vœux ne suffisent pas à l'atteindre (jamais forcé sur un poste non demandé si le complément hors vœu est, lui, incompatible)", () => {
+      const result = computeMouvementPlacement(
+        [poste("P1", { quotiteHeures: 9, disciplineCode: "0100" }), poste("P2", { quotiteHeures: 18, disciplineCode: "0200" })],
+        [candidature("C1", { quotiteReferenceHeures: 18, disciplineCode: "0100" })],
+        [{ candidatureId: "C1", rang: 1, posteId: "P1" }],
+        [],
+      );
+      // P2 est une autre discipline : jamais proposé en complément, même hors vœu.
+      expect(result).toEqual([{ posteId: "P1", candidatureId: "C1", rangPriorite: 1, horsVoeu: false }]);
+    });
+  });
+
+  describe("complément de service hors vœu (proximité géographique)", () => {
+    const etabProche: MouvementEtablissement = { id: "E-proche", latitude: 43.7, longitude: 7.25 }; // Nice
+    const etabLoin: MouvementEtablissement = { id: "E-loin", latitude: 48.85, longitude: 2.35 }; // Paris
+    const etabPrincipal: MouvementEtablissement = { id: "E-principal", latitude: 43.71, longitude: 7.26 }; // à côté de Nice
+
+    it("complète la quotité avec le poste compatible le plus proche géographiquement du poste déjà obtenu, pas demandé en vœu", () => {
+      const result = computeMouvementPlacement(
+        [
+          poste("P-principal", { etablissementId: "E-principal", quotiteHeures: 9 }),
+          poste("P-proche", { etablissementId: "E-proche", quotiteHeures: 9 }),
+          poste("P-loin", { etablissementId: "E-loin", quotiteHeures: 9 }),
+        ],
+        [candidature("C1", { quotiteReferenceHeures: 18 })],
+        [{ candidatureId: "C1", rang: 1, posteId: "P-principal" }], // un seul vœu, insuffisant à lui seul
+        [],
+        [etabProche, etabLoin, etabPrincipal],
+      );
+      expect(result).toContainEqual({ posteId: "P-principal", candidatureId: "C1", rangPriorite: 1, horsVoeu: false });
+      expect(result).toContainEqual({ posteId: "P-proche", candidatureId: "C1", rangPriorite: 1, horsVoeu: true });
+      expect(result).toHaveLength(2); // P-loin, plus éloigné, n'est pas retenu
+    });
+
+    it("un établissement sans coordonnées reste éligible en complément (jamais exclu faute de distance connue)", () => {
+      const etabSansCoord: MouvementEtablissement = { id: "E-sans-coord", latitude: null, longitude: null };
+      const result = computeMouvementPlacement(
+        [poste("P-principal", { etablissementId: "E-principal", quotiteHeures: 9 }), poste("P-sans-coord", { etablissementId: "E-sans-coord", quotiteHeures: 9 })],
+        [candidature("C1", { quotiteReferenceHeures: 18 })],
+        [{ candidatureId: "C1", rang: 1, posteId: "P-principal" }],
+        [],
+        [etabPrincipal, etabSansCoord],
+      );
+      expect(result).toContainEqual({ posteId: "P-sans-coord", candidatureId: "C1", rangPriorite: 1, horsVoeu: true });
+    });
+
+    it("jamais de complément hors vœu pour un candidat dont la priorité légale n'obtient aucun poste par ailleurs (le complément respecte la même préférence de poste)", () => {
+      const avis: MouvementAvis[] = [avisPair("P-proche", "C_B1", { classement: 1 })];
+      const result = computeMouvementPlacement(
+        [poste("P-proche", { etablissementId: "E-proche", quotiteHeures: 9 })],
+        [candidature("C_A1", { codePriorite: "A1", quotiteReferenceHeures: 18 }), candidature("C_B1", { codePriorite: "B1", quotiteReferenceHeures: 18 })],
+        [],
+        avis,
+        [etabProche],
+      );
+      // Les deux candidats cherchent un complément hors vœu sur le même unique poste compatible :
+      // la priorité légale A1 < B1 l'emporte, jamais le classement du chef (propre à B1 sur ce
+      // poste) ne peut faire gagner B1.
+      expect(result).toEqual([{ posteId: "P-proche", candidatureId: "C_A1", rangPriorite: 1, horsVoeu: true }]);
+    });
+  });
+});
+
+describe("inferQuotiteReferenceHeures", () => {
+  it("déduit 36h pour la documentation, quel que soit le corps", () => {
+    expect(inferQuotiteReferenceHeures("Documentation", "CERTIFIE")).toBe(36);
+    expect(inferQuotiteReferenceHeures("Documentation", "AGREGE")).toBe(36);
+  });
+
+  it("déduit 20h pour l'EPS, quel que soit le corps", () => {
+    expect(inferQuotiteReferenceHeures("Éducation physique et sportive", "CERTIFIE")).toBe(20);
+    expect(inferQuotiteReferenceHeures("Éducation physique et sportive", "AGREGE")).toBe(20);
+  });
+
+  it("déduit 15h pour un agrégé hors EPS/documentation", () => {
+    expect(inferQuotiteReferenceHeures("Mathématiques", "AGREGE")).toBe(15);
+  });
+
+  it("déduit 18h par défaut (certifié, ou corps inconnu)", () => {
+    expect(inferQuotiteReferenceHeures("Mathématiques", "CERTIFIE")).toBe(18);
+    expect(inferQuotiteReferenceHeures("Mathématiques", "AUTRE")).toBe(18);
+    expect(inferQuotiteReferenceHeures(null, null)).toBe(18);
   });
 });

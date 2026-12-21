@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CODE_PRIORITE_ORDER } from "@spelc/domain";
+import { CODE_PRIORITE_ORDER, inferQuotiteReferenceHeures } from "@spelc/domain";
 import { api, type CandidatureMouvement, type CodePriorite, type Poste } from "../api.js";
 import { useCampagneSelection } from "../CampagneContext.js";
 import { formatPrenom } from "../format.js";
@@ -26,6 +26,10 @@ export function MouvementCandidaturesPage() {
     ancienneteJours: "0",
     disciplineCode: "",
     disciplineLibelle: "",
+    // "Corps" n'est jamais persisté (CandidatureMouvement n'a pas ce champ) — il ne sert qu'à
+    // préremplir la quotité de référence ci-dessous, qui reste seule stockée et toujours éditable.
+    corps: "CERTIFIE" as "AGREGE" | "CERTIFIE" | "AUTRE",
+    quotiteReferenceHeures: "18",
     email: "",
   });
 
@@ -70,10 +74,21 @@ export function MouvementCandidaturesPage() {
         ancienneteJours: Number(draft.ancienneteJours) || 0,
         disciplineCode: draft.disciplineCode || null,
         disciplineLibelle: draft.disciplineLibelle || null,
+        quotiteReferenceHeures: Number(draft.quotiteReferenceHeures) || 18,
         email: draft.email || null,
       });
       setShowAdd(false);
-      setDraft({ nomUsage: "", prenom: "", codePriorite: "B2", ancienneteJours: "0", disciplineCode: "", disciplineLibelle: "", email: "" });
+      setDraft({
+        nomUsage: "",
+        prenom: "",
+        codePriorite: "B2",
+        ancienneteJours: "0",
+        disciplineCode: "",
+        disciplineLibelle: "",
+        corps: "CERTIFIE",
+        quotiteReferenceHeures: "18",
+        email: "",
+      });
       load();
     } catch (e) {
       setError(String(e));
@@ -165,7 +180,30 @@ export function MouvementCandidaturesPage() {
               </label>
               <label>
                 Libellé discipline
-                <input value={draft.disciplineLibelle} onChange={(e) => setDraft((d) => ({ ...d, disciplineLibelle: e.target.value }))} />
+                <input
+                  value={draft.disciplineLibelle}
+                  onChange={(e) =>
+                    setDraft((d) => ({ ...d, disciplineLibelle: e.target.value, quotiteReferenceHeures: String(inferQuotiteReferenceHeures(e.target.value || null, d.corps)) }))
+                  }
+                />
+              </label>
+              <label>
+                Corps
+                <select
+                  value={draft.corps}
+                  onChange={(e) => {
+                    const corps = e.target.value as typeof draft.corps;
+                    setDraft((d) => ({ ...d, corps, quotiteReferenceHeures: String(inferQuotiteReferenceHeures(d.disciplineLibelle || null, corps)) }));
+                  }}
+                >
+                  <option value="CERTIFIE">Certifié</option>
+                  <option value="AGREGE">Agrégé</option>
+                  <option value="AUTRE">Autre</option>
+                </select>
+              </label>
+              <label>
+                Quotité de référence (h)
+                <input type="number" min="1" value={draft.quotiteReferenceHeures} onChange={(e) => setDraft((d) => ({ ...d, quotiteReferenceHeures: e.target.value }))} />
               </label>
               <label>
                 E-mail
@@ -187,6 +225,7 @@ export function MouvementCandidaturesPage() {
                   <th>Discipline</th>
                   <th>Priorité</th>
                   <th>Ancienneté (j)</th>
+                  <th>Quotité réf. (h)</th>
                   <th>E-mail</th>
                   <th>Vœux</th>
                   <th></th>
@@ -200,6 +239,7 @@ export function MouvementCandidaturesPage() {
                     <td>{c.disciplineLibelle ?? c.disciplineCode ?? "—"}</td>
                     <td>{c.codePriorite}</td>
                     <td>{c.ancienneteJours}</td>
+                    <td>{c.quotiteReferenceHeures}</td>
                     <td>{c.email ?? <span className="hint">Aucune — voir l'onglet Mailing</span>}</td>
                     <td>
                       {c.voeux.length} vœu(x){" "}

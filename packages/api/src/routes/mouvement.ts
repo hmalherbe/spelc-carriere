@@ -88,7 +88,7 @@ mouvementRouter.post(
         update: {
           disciplineCode: record.disciplineCode,
           disciplineLibelle: record.disciplineLibelle,
-          quotite: record.quotite,
+          quotiteHeures: record.quotiteHeures,
           statut: record.statut,
           motif: record.motif,
         },
@@ -98,7 +98,7 @@ mouvementRouter.post(
           numeroPoste,
           disciplineCode: record.disciplineCode,
           disciplineLibelle: record.disciplineLibelle,
-          quotite: record.quotite,
+          quotiteHeures: record.quotiteHeures,
           statut: record.statut,
           motif: record.motif,
         },
@@ -116,7 +116,7 @@ const posteSchema = z.object({
   numeroPoste: z.string().min(1),
   disciplineCode: z.string().nullable().optional(),
   disciplineLibelle: z.string().nullable().optional(),
-  quotite: z.number().positive(),
+  quotiteHeures: z.number().positive(),
   statut: z.enum(["VACANT", "SUSCEPTIBLE_VACANT"]),
   motif: z.string().nullable().optional(),
   reserveChefEtablissement: z.boolean().optional(),
@@ -149,7 +149,7 @@ mouvementRouter.post(
         numeroPoste: d.numeroPoste,
         disciplineCode: d.disciplineCode,
         disciplineLibelle: d.disciplineLibelle,
-        quotite: d.quotite,
+        quotiteHeures: d.quotiteHeures,
         statut: d.statut,
         motif: d.motif,
         reserveChefEtablissement: d.reserveChefEtablissement ?? false,
@@ -184,6 +184,41 @@ mouvementRouter.delete(
 );
 
 // ---------------------------------------------------------------------------
+// Établissements — registre léger, alimenté au fil des imports de postes (upsert par codeUai).
+// Latitude/longitude sont saisies à la main ici (aucun géocodage automatique disponible — voir le
+// plan de ce module) et utilisées par computeMouvementPlacement pour rapprocher géographiquement
+// les compléments de service hors vœu.
+// ---------------------------------------------------------------------------
+
+mouvementRouter.get(
+  "/etablissements",
+  asyncHandler(async (req, res) => {
+    const campagneId = typeof req.query.campagneId === "string" ? req.query.campagneId : undefined;
+    const etablissements = await prisma.etablissement.findMany({
+      where: campagneId ? { postes: { some: { campagneId } } } : undefined,
+      orderBy: { nom: "asc" },
+    });
+    res.json(etablissements);
+  }),
+);
+
+const etablissementUpdateSchema = z.object({
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
+});
+
+mouvementRouter.patch(
+  "/etablissements/:codeUai",
+  requireRole("ADMIN", "GESTIONNAIRE"),
+  asyncHandler(async (req, res) => {
+    const parsed = etablissementUpdateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Corps de requête invalide", details: parsed.error.flatten() });
+    const etablissement = await prisma.etablissement.update({ where: { codeUai: req.params.codeUai }, data: parsed.data });
+    res.json(etablissement);
+  }),
+);
+
+// ---------------------------------------------------------------------------
 // Candidatures & vœux — saisie manuelle (le fichier d'export des candidatures/vœux de
 // l'application académique "Colibris"/"Mouvement" n'étant pas un format connu/confirmé, à la
 // différence de l'annexe "Recensement" des postes — voir le plan de ce module).
@@ -211,6 +246,7 @@ const candidatureSchema = z.object({
   ancienneteJours: z.number().int().min(0),
   disciplineCode: z.string().nullable().optional(),
   disciplineLibelle: z.string().nullable().optional(),
+  quotiteReferenceHeures: z.number().int().positive(),
   estEnseignantPublic: z.boolean().optional(),
   email: z.string().email().nullable().optional(),
 });
@@ -363,35 +399,51 @@ mouvementRouter.post(
     const check = await requireMouvementCampagne(campagneId);
     if (!("campagne" in check)) return res.status(check.status).json({ error: check.error });
 
-    const [postes, candidatures, voeux, avis] = await Promise.all([
+    const [postes, candidatures, voeux, avis, etablissements] = await Promise.all([
       prisma.poste.findMany({ where: { campagneId } }),
       prisma.candidatureMouvement.findMany({ where: { campagneId } }),
       prisma.voeuMouvement.findMany({ where: { candidature: { campagneId } } }),
       prisma.avisChefEtablissement.findMany({ where: { poste: { campagneId } } }),
+      prisma.etablissement.findMany({ where: { postes: { some: { campagneId } } } }),
     ]);
-
-    const resultat = computeMouvementPlacement(
-      postes.map((p) => ({ id: p.id, disciplineCode: p.disciplineCode, reserveChefEtablissement: p.reserveChefEtablissement })),
-      candidatures.map((c) => ({
-        id: c.id,
-        codePriorite: c.codePriorite as CodePriorite,
-        ancienneteJours: c.ancienneteJours,
-        disciplineCode: c.disciplineCode,
-      })),
-      voeux.map((v) => ({ candidatureId: v.candidatureId, rang: v.rang, posteId: v.posteId })),
-      avis.map((a) => ({ posteId: a.posteId, candidatureId: a.candidatureId, avis: a.avis, classement: a.classement })),
-    );
 
     // Un poste déjà pourvu à la main (ex. placement manuel depuis l'écran Placement proposé, voir
     // PATCH /placement/:id) ne doit JAMAIS recevoir une seconde ligne proposée par le calcul : la
     // ligne manuelle n'est pas effacée (manuel: true, voir deleteMany ci-dessous), mais sans ce
     // filtre le résultat du calcul pour ce même poste — un (posteId, candidatureId) différent de la
     // ligne manuelle — passerait quand même le `skipDuplicates` (la contrainte unique porte sur la
-    // PAIRE, pas sur le posteId seul) et créerait une 2e ligne concurrente pour le même poste.
-    const postesAvecCorrectionManuelle = new Set(
-      (await prisma.affectationMouvement.findMany({ where: { manuel: true, poste: { campagneId } }, select: { posteId: true } })).map(
-        (a) => a.posteId,
-      ),
+    // PAIRE, pas sur le posteId seul) et créerait une 2e ligne concurrente pour le même poste. Les
+    // heures de ces postes manuels sont aussi déduites de la quotité de référence transmise à
+    // l'algorithme (ci-dessous), pour ne jamais lui faire recombler une quotité déjà pourvue à la
+    // main sur un AUTRE poste du même candidat.
+    const correctionsManuelles = await prisma.affectationMouvement.findMany({
+      where: { manuel: true, poste: { campagneId } },
+      include: { poste: true },
+    });
+    const postesAvecCorrectionManuelle = new Set(correctionsManuelles.map((a) => a.posteId));
+    const heuresManuellesParCandidat = new Map<string, number>();
+    for (const a of correctionsManuelles) {
+      heuresManuellesParCandidat.set(a.candidatureId, (heuresManuellesParCandidat.get(a.candidatureId) ?? 0) + a.poste.quotiteHeures);
+    }
+
+    const resultat = computeMouvementPlacement(
+      postes.map((p) => ({
+        id: p.id,
+        etablissementId: p.etablissementId,
+        disciplineCode: p.disciplineCode,
+        reserveChefEtablissement: p.reserveChefEtablissement,
+        quotiteHeures: p.quotiteHeures,
+      })),
+      candidatures.map((c) => ({
+        id: c.id,
+        codePriorite: c.codePriorite as CodePriorite,
+        ancienneteJours: c.ancienneteJours,
+        disciplineCode: c.disciplineCode,
+        quotiteReferenceHeures: Math.max(0, c.quotiteReferenceHeures - (heuresManuellesParCandidat.get(c.id) ?? 0)),
+      })),
+      voeux.map((v) => ({ candidatureId: v.candidatureId, rang: v.rang, posteId: v.posteId })),
+      avis.map((a) => ({ posteId: a.posteId, candidatureId: a.candidatureId, avis: a.avis, classement: a.classement })),
+      etablissements.map((e) => ({ id: e.codeUai, latitude: e.latitude, longitude: e.longitude })),
     );
     const resultatAInserer = resultat.filter((r) => !postesAvecCorrectionManuelle.has(r.posteId));
 
@@ -404,7 +456,7 @@ mouvementRouter.post(
     await prisma.$transaction([
       prisma.affectationMouvement.deleteMany({ where: { manuel: false, poste: { campagneId } } }),
       prisma.affectationMouvement.createMany({
-        data: resultatAInserer.map((r) => ({ posteId: r.posteId, candidatureId: r.candidatureId, rangPriorite: r.rangPriorite })),
+        data: resultatAInserer.map((r) => ({ posteId: r.posteId, candidatureId: r.candidatureId, rangPriorite: r.rangPriorite, horsVoeu: r.horsVoeu })),
         skipDuplicates: true,
       }),
     ]);
@@ -432,8 +484,9 @@ const affectationUpdateSchema = z.object({
   statut: z.enum(["PROPOSE_ALGO", "RETENU_CCMA", "ACCEPTE", "REFUSE", "NOTIFIE"]).optional(),
   // Placement manuel : remplace le candidat retenu pour ce poste (voir MouvementPlacementPage.tsx,
   // la liste déroulante "Candidat"), par exemple quand l'union veut proposer quelqu'un d'autre que
-  // le calcul. Validé ci-dessous : même campagne, et jamais le même candidat sur 2 établissements
-  // différents à la fois.
+  // le calcul. Validé ci-dessous : même campagne, et jamais au-delà de la quotité de référence du
+  // candidat (il peut en revanche détenir plusieurs postes, y compris dans des établissements
+  // différents — service partagé, confirmé par l'union, 2026-12-21).
   candidatureId: z.string().min(1).optional(),
 });
 
@@ -453,25 +506,28 @@ mouvementRouter.patch(
       if (candidat.campagneId !== existante.poste.campagneId) {
         return res.status(400).json({ error: "Ce candidat n'appartient pas à la même campagne que ce poste." });
       }
-      // Un même candidat ne doit jamais être proposé sur 2 établissements différents en même
-      // temps — confirmé par l'union (2026-12-21). Il peut en revanche détenir 2 postes du MÊME
-      // établissement (cas littéralement demandé, ex. un mi-temps réparti sur 2 services).
-      const autrePosteMemeCandidat = await prisma.affectationMouvement.findFirst({
+      // Un candidat ne doit jamais se voir attribuer plus d'heures que sa quotité de référence
+      // (confirmé par l'union, 2026-12-21) — même invariant que l'algorithme de placement, vérifié
+      // ici pour une correction manuelle.
+      const autresPostesMemeCandidat = await prisma.affectationMouvement.findMany({
         where: { candidatureId: parsed.data.candidatureId, posteId: { not: existante.posteId } },
         include: { poste: true },
       });
-      if (autrePosteMemeCandidat && autrePosteMemeCandidat.poste.etablissementId !== existante.poste.etablissementId) {
+      const heuresDejaDetenues = autresPostesMemeCandidat.reduce((somme, a) => somme + a.poste.quotiteHeures, 0);
+      if (heuresDejaDetenues + existante.poste.quotiteHeures > candidat.quotiteReferenceHeures) {
         return res.status(400).json({
-          error: `${candidat.nomUsage} ${candidat.prenom} est déjà proposé(e) sur un autre établissement — retirez d'abord cette autre proposition.`,
+          error: `${candidat.nomUsage} ${candidat.prenom} détiendrait alors ${heuresDejaDetenues + existante.poste.quotiteHeures}h, au-delà de sa quotité de référence (${candidat.quotiteReferenceHeures}h) — retirez d'abord une autre proposition.`,
         });
       }
     }
 
     // Toute correction manuelle depuis cet écran marque la ligne `manuel: true` — survit au
-    // prochain recalcul plutôt que d'être effacée comme une ligne purement calculée.
+    // prochain recalcul plutôt que d'être effacée comme une ligne purement calculée. Un candidat
+    // choisi à la main n'est par définition jamais un "complément hors vœu" algorithmique.
+    const changeCandidat = parsed.data.candidatureId && parsed.data.candidatureId !== existante.candidatureId;
     const affectation = await prisma.affectationMouvement.update({
       where: { id: req.params.id },
-      data: { ...parsed.data, manuel: true },
+      data: { ...parsed.data, manuel: true, ...(changeCandidat ? { horsVoeu: false } : {}) },
       include: { poste: { include: { etablissement: true } }, candidature: true },
     });
     res.json(affectation);

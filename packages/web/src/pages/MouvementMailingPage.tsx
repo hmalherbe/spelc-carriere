@@ -218,7 +218,17 @@ export function MouvementMailingPage() {
                 {kind === "codification" ? (
                   <td>{r.codePriorite}</td>
                 ) : (
-                  <td>{r.poste ? `${r.poste.etablissementNom} — poste ${r.poste.numeroPoste}` : <span className="hint">Aucun</span>}</td>
+                  <td>
+                    {r.postes.length === 0 ? (
+                      <span className="hint">Aucun</span>
+                    ) : (
+                      r.postes.map((p, i) => (
+                        <div key={i}>
+                          {p.etablissementNom} — poste {p.numeroPoste} ({p.quotiteHeures}h)
+                        </div>
+                      ))
+                    )}
+                  </td>
                 )}
                 <td>
                   {editingEmailId === r.candidatureId ? (

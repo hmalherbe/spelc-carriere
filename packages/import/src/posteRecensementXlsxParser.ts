@@ -8,7 +8,7 @@ export interface PosteRecensementRecord {
   numeroPoste: string | null; // absent du modèle d'annexe 3 — généré par l'appelant si manquant
   disciplineLibelle: string | null;
   disciplineCode: string | null;
-  quotite: number;
+  quotiteHeures: number;
   statut: "VACANT" | "SUSCEPTIBLE_VACANT";
   motif: string | null;
 }
@@ -62,7 +62,7 @@ export async function parsePosteRecensementXlsx(buffer: Buffer): Promise<PosteRe
     numeroPoste: findColumn(["numero de poste", "numero de poste a profiler", "n de poste"]),
     disciplineLibelle: findColumn(["profil du poste", "discipline", "discipline du poste", "classe"]),
     disciplineCode: findColumn(["code discipline"]),
-    quotite: findColumn(["quotite"]),
+    quotiteHeures: findColumn(["quotite", "quotite horaire", "heures", "nombre d heures"]),
     statut: findColumn(["statut", "statut vacant susceptible d etre vacant"]),
     motif: findColumn(["motif"]),
   };
@@ -88,8 +88,8 @@ export async function parsePosteRecensementXlsx(buffer: Buffer): Promise<PosteRe
       return;
     }
 
-    const quotiteRaw = col.quotite ? row.getCell(col.quotite).value : null;
-    const quotite = parseQuotite(quotiteRaw);
+    const quotiteHeuresRaw = col.quotiteHeures ? row.getCell(col.quotiteHeures).value : null;
+    const quotiteHeures = parseQuotiteHeures(quotiteHeuresRaw);
 
     records.push({
       departement: col.departement ? cellToString(row.getCell(col.departement).value).trim() || null : null,
@@ -99,7 +99,7 @@ export async function parsePosteRecensementXlsx(buffer: Buffer): Promise<PosteRe
       numeroPoste: col.numeroPoste ? cellToString(row.getCell(col.numeroPoste).value).trim() || null : null,
       disciplineLibelle: col.disciplineLibelle ? cellToString(row.getCell(col.disciplineLibelle).value).trim() || null : null,
       disciplineCode: col.disciplineCode ? cellToString(row.getCell(col.disciplineCode).value).trim() || null : null,
-      quotite,
+      quotiteHeures,
       statut,
       motif: col.motif ? cellToString(row.getCell(col.motif).value).trim() || null : null,
     });
@@ -115,14 +115,16 @@ function parseStatut(normalized: string): "VACANT" | "SUSCEPTIBLE_VACANT" | null
   return null;
 }
 
-/** Une quotité peut être saisie en fraction (1, 0.5) ou en pourcentage (100, 50) selon
- * l'établissement — une valeur > 1 est traitée comme un pourcentage. Vide/non numérique -> 1
- * (temps plein), l'hypothèse la plus sûre par défaut plutôt que de rejeter la ligne entière pour un
- * champ accessoire au recensement. */
-function parseQuotite(value: ExcelJS.CellValue): number {
-  const n = typeof value === "number" ? value : Number(cellToString(value).replace(",", ".").replace("%", ""));
-  if (!Number.isFinite(n) || n <= 0) return 1;
-  return n > 1 ? n / 100 : n;
+/** Quotité horaire hebdomadaire du poste, en heures (confirmé par l'union, 2026-12-21 : l'unité
+ * réelle de l'annexe, pas une fraction de temps plein — un poste peut être un service complet (18h,
+ * 21h...) ou un complément partiel destiné à se combiner avec d'autres postes, voir
+ * computeMouvementPlacement, @spelc/domain). Vide/non numérique -> 18h (le service complet le plus
+ * courant), l'hypothèse la plus sûre par défaut plutôt que de rejeter la ligne entière pour un champ
+ * accessoire au recensement. */
+function parseQuotiteHeures(value: ExcelJS.CellValue): number {
+  const n = typeof value === "number" ? value : Number(cellToString(value).replace(",", "."));
+  if (!Number.isFinite(n) || n <= 0) return 18;
+  return n;
 }
 
 function normalizeHeader(header: string): string {

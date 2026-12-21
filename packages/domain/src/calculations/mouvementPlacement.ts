@@ -1,11 +1,11 @@
 /**
- * Mouvement des enseignants du privé — placement proposé d'un candidat sur un poste, à partir de
- * l'ordre de priorité légal (article R.914-77 du code de l'éducation), des vœux déclarés, et du
- * classement du chef d'établissement. Reconstruit à partir de 3 documents réels (2026-12-21) : les
- * circulaires académie de Nice "mouvement des maîtres contractuels" 1er/2nd degré (rentrée 2026), et
- * la grille de codification nationale des priorités (codes A à E). Voir
- * packages/api/prisma/schema.prisma's "Mouvement des enseignants du privé" section pour le modèle
- * de données correspondant.
+ * Mouvement des enseignants du privé — placement proposé d'un candidat sur un ou plusieurs postes, à
+ * partir de l'ordre de priorité légal (article R.914-77 du code de l'éducation), des vœux déclarés,
+ * du classement du chef d'établissement, et de la quotité horaire. Reconstruit à partir de 3
+ * documents réels (2026-12-21) : les circulaires académie de Nice "mouvement des maîtres
+ * contractuels" 1er/2nd degré (rentrée 2026), et la grille de codification nationale des priorités
+ * (codes A à E). Voir packages/api/prisma/schema.prisma's "Mouvement des enseignants du privé"
+ * section pour le modèle de données correspondant.
  *
  * Comme pour l'avancement d'échelon et HC/EXC ailleurs dans l'appli, ceci est une SIMULATION/aide à
  * la décision : le résultat est toujours corrigible à la main (voir AffectationMouvement.manuel),
@@ -39,12 +39,40 @@ export const CODE_PRIORITE_ORDER = [
 
 export type CodePriorite = (typeof CODE_PRIORITE_ORDER)[number];
 
+/**
+ * Quotité horaire de référence (obligation réglementaire de service) déduite de la discipline et du
+ * corps — confirmé par l'union (2026-12-21) : 15h pour un agrégé, 18h pour un certifié (valeur par
+ * défaut), 20h pour un professeur d'EPS, 36h pour un documentaliste. L'EPS et la documentation
+ * l'emportent sur le corps (heures fixes quel que soit le grade) — une simplification assumée : un
+ * cas réel qui s'en écarte (ex. agrégé d'EPS) se corrige à la main, cette fonction ne sert qu'à
+ * préremplir une valeur par défaut, jamais à la forcer (voir CandidatureMouvement.quotiteReferenceHeures,
+ * toujours un champ éditable).
+ */
+export function inferQuotiteReferenceHeures(disciplineLibelle: string | null, corps: "AGREGE" | "CERTIFIE" | "AUTRE" | null): number {
+  const libelle = (disciplineLibelle ?? "").toLowerCase();
+  if (libelle.includes("documentation")) return 36;
+  if (libelle.includes("physique et sportive") || /\beps\b/.test(libelle)) return 20;
+  if (corps === "AGREGE") return 15;
+  return 18;
+}
+
+export interface MouvementEtablissement {
+  id: string;
+  latitude: number | null;
+  longitude: number | null;
+}
+
 export interface MouvementPoste {
   id: string;
+  etablissementId: string;
   disciplineCode: string | null;
   /** "réservés pour la nomination d'un chef d'établissement" (texte exact des circulaires) — jamais
    * proposé par l'algorithme à un candidat ordinaire. */
   reserveChefEtablissement: boolean;
+  /** Quotité horaire hebdomadaire du poste (en heures) — un poste peut être un service complet
+   * (18h, 21h...) ou un complément partiel (6h, 9h...) destiné à se combiner avec d'autres postes
+   * pour atteindre la quotité de référence d'un candidat (service partagé entre établissements). */
+  quotiteHeures: number;
 }
 
 export interface MouvementCandidature {
@@ -55,6 +83,11 @@ export interface MouvementCandidature {
   /** null = pas de vérification de compatibilité disciplinaire pour ce candidat (ex. candidature
    * hors mouvement disciplinaire classique). */
   disciplineCode: string | null;
+  /** Obligation réglementaire de service de ce candidat, en heures (voir
+   * inferQuotiteReferenceHeures) — le candidat peut obtenir PLUSIEURS postes dont la somme des
+   * quotiteHeures ne dépasse jamais cette valeur (jamais un seul poste de force : s'il n'a pas assez
+   * de vœux/compléments compatibles, il reste sur une quotité partielle). */
+  quotiteReferenceHeures: number;
 }
 
 export interface MouvementVoeu {
@@ -88,6 +121,11 @@ export interface MouvementAffectationProposee {
    * poste dès qu'un classement de chef d'établissement départage différemment d'un poste à l'autre
    * (voir le doc comment de computeMouvementPlacement). */
   rangPriorite: number;
+  /** true si ce poste N'était PAS dans les vœux déclarés du candidat — un complément de service
+   * (service partagé) proposé par l'algorithme pour compléter sa quotité de référence, au plus près
+   * géographiquement de son (ou ses) autre(s) poste(s) déjà obtenu(s). Toujours false si le candidat
+   * a explicitement demandé ce poste. */
+  horsVoeu: boolean;
 }
 
 function estCompatible(poste: MouvementPoste, candidature: MouvementCandidature, defavorablePairs: Set<string>): boolean {
@@ -97,20 +135,41 @@ function estCompatible(poste: MouvementPoste, candidature: MouvementCandidature,
   return true;
 }
 
+/** Distance à vol d'oiseau en km (formule de Haversine). Infinity si l'une des deux coordonnées (ou
+ * les deux) est inconnue — un établissement sans coordonnées reste éligible en complément, il n'est
+ * simplement jamais préféré géographiquement à un autre dont la distance est connue. */
+function haversineKm(a: MouvementEtablissement | undefined, b: MouvementEtablissement | undefined): number {
+  if (!a || !b || a.latitude == null || a.longitude == null || b.latitude == null || b.longitude == null) return Infinity;
+  const rayonTerreKm = 6371;
+  const dLat = ((b.latitude - a.latitude) * Math.PI) / 180;
+  const dLon = ((b.longitude - a.longitude) * Math.PI) / 180;
+  const lat1 = (a.latitude * Math.PI) / 180;
+  const lat2 = (b.latitude * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * rayonTerreKm * Math.asin(Math.sqrt(h));
+}
+
 /**
- * Place chaque candidat sur le meilleur poste encore accessible parmi ses vœux (dans l'ordre
- * déclaré), par "acceptation différée" (algorithme de Gale-Shapley, côté candidat proposant) :
- * chaque candidat non encore placé propose son vœu le mieux classé pas encore essayé ; un poste
- * libre accepte toute proposition compatible ; un poste déjà tenu ne change de titulaire que si le
- * nouveau candidat lui est préférable (voir `preferePourPoste` ci-dessous), auquel cas l'ancien
- * titulaire reprend ses propositions là où il les avait laissées. Termine toujours (chaque
- * proposition avance irréversiblement dans la liste de vœux, finie, du candidat qui la fait).
+ * Place chaque candidat sur le(s) meilleur(s) poste(s) encore accessible(s), par "acceptation
+ * différée" généralisée (Gale-Shapley, côté candidat proposant), avec une CAPACITÉ côté candidat :
+ * un candidat propose d'abord ses vœux déclarés dans l'ordre, en s'arrêtant sur chacun tant que la
+ * somme des quotiteHeures qu'il détient déjà ne dépasse pas sa quotiteReferenceHeures (jamais
+ * franchie) ; une fois tous ses vœux épuisés, s'il lui manque encore des heures, il complète avec le
+ * poste compatible restant le plus proche géographiquement (distance à vol d'oiseau, voir
+ * haversineKm) de son ou ses poste(s) déjà obtenu(s) — un "service partagé" que le candidat n'avait
+ * pas demandé en vœu (voir MouvementAffectationProposee.horsVoeu). Un poste libre accepte toute
+ * proposition compatible qui tient dans la capacité restante du candidat ; un poste déjà tenu ne
+ * change de titulaire que si le nouveau candidat lui est préférable (voir `preferePourPoste`
+ * ci-dessous), auquel cas l'ancien titulaire reprend ses propositions là où il les avait laissées
+ * (ses heures perdues peuvent le faire repasser en recherche de complément). Termine toujours :
+ * chaque (candidat, poste) n'est jamais retenté une seconde fois après un refus ou une taille
+ * incompatible, et l'ensemble candidat×poste est fini.
  *
  * Nécessaire dès qu'un poste peut avoir SA PROPRE préférence entre deux candidats de même code de
  * priorité (via `classement`, voir son doc comment) : un simple tri global unique ne peut plus
  * représenter deux chefs d'établissement préférant chacun un candidat différent pour deux postes
- * différents. Quand aucun classement n'est renseigné nulle part, chaque poste partage la même
- * préférence (code de priorité puis ancienneté) et ce calcul redonne exactement le résultat d'une
+ * différents. Quand aucun classement n'est renseigné nulle part et que chaque poste couvre à lui
+ * seul la quotité de référence d'un candidat, ce calcul redonne exactement le résultat d'une
  * dictature sérielle simple — c'est une pure généralisation, pas un changement de règle par défaut.
  *
  * Préférence d'un poste entre deux candidats qui le souhaitent : code de priorité légal (A1-E4,
@@ -127,9 +186,11 @@ export function computeMouvementPlacement(
   candidatures: MouvementCandidature[],
   voeux: MouvementVoeu[],
   avis: MouvementAvis[],
+  etablissements: MouvementEtablissement[] = [],
 ): MouvementAffectationProposee[] {
   const posteById = new Map(postes.map((p) => [p.id, p]));
   const candidatureById = new Map(candidatures.map((c) => [c.id, c]));
+  const etablissementById = new Map(etablissements.map((e) => [e.id, e]));
 
   const defavorablePairs = new Set(avis.filter((a) => a.avis === "DEFAVORABLE").map((a) => `${a.posteId}|${a.candidatureId}`));
   const classementByPair = new Map(avis.filter((a) => a.classement != null).map((a) => [`${a.posteId}|${a.candidatureId}`, a.classement!]));
@@ -172,40 +233,141 @@ export function computeMouvementPlacement(
   }
 
   const posteDetenuPar = new Map<string, string>(); // posteId -> candidatureId tenant provisoirement le poste
-  const prochainVoeuIndex = new Map<string, number>();
+  const horsVoeuByPair = new Map<string, boolean>(); // "posteId|candidatureId" -> complément hors vœu ?
+  const heuresDetenues = new Map<string, number>(); // candidatureId -> somme des quotiteHeures détenues
+  const postesDetenus = new Map<string, Set<string>>(); // candidatureId -> postes actuellement détenus
+  const voeuIndex = new Map<string, number>(); // candidatureId -> curseur de reprise dans ses vœux
+  const dejaTente = new Map<string, Set<string>>(); // candidatureId -> postes jamais retentés (refusés ou de taille incompatible)
   const enAttente = new Set(candidatures.map((c) => c.id));
+
+  function heldSet(candidatureId: string): Set<string> {
+    let s = postesDetenus.get(candidatureId);
+    if (!s) {
+      s = new Set();
+      postesDetenus.set(candidatureId, s);
+    }
+    return s;
+  }
+  function triedSet(candidatureId: string): Set<string> {
+    let s = dejaTente.get(candidatureId);
+    if (!s) {
+      s = new Set();
+      dejaTente.set(candidatureId, s);
+    }
+    return s;
+  }
+  function heldHours(candidatureId: string): number {
+    return heuresDetenues.get(candidatureId) ?? 0;
+  }
+
+  /** Distance minimale (km) entre `poste` et n'importe lequel des postes déjà détenus dans `held` —
+   * 0 si `held` est vide (aucun point d'ancrage, donc aucune préférence géographique à ce stade). */
+  function distanceAuPlusProcheDetenu(poste: MouvementPoste, held: Set<string>): number {
+    if (held.size === 0) return 0;
+    let min = Infinity;
+    for (const posteDetenuId of held) {
+      const posteDetenu = posteById.get(posteDetenuId);
+      if (!posteDetenu) continue;
+      const d = haversineKm(etablissementById.get(poste.etablissementId), etablissementById.get(posteDetenu.etablissementId));
+      if (d < min) min = d;
+    }
+    return min;
+  }
+
+  /** Parmi tous les postes compatibles non encore tentés par ce candidat (hors de ses propres
+   * vœux, tous épuisés à ce stade), le plus proche géographiquement de ses postes déjà détenus —
+   * départage par id de poste pour un résultat déterministe à distance égale (notamment quand
+   * aucune coordonnée n'est connue). */
+  function prochainComplementHorsVoeu(candidature: MouvementCandidature, tried: Set<string>, held: Set<string>): string | null {
+    let meilleur: MouvementPoste | null = null;
+    let meilleureDistance = Infinity;
+    for (const poste of postes) {
+      if (tried.has(poste.id) || held.has(poste.id)) continue;
+      if (!estCompatible(poste, candidature, defavorablePairs)) continue;
+      const d = distanceAuPlusProcheDetenu(poste, held);
+      if (d < meilleureDistance || (d === meilleureDistance && (!meilleur || poste.id < meilleur.id))) {
+        meilleur = poste;
+        meilleureDistance = d;
+      }
+    }
+    return meilleur ? meilleur.id : null;
+  }
 
   while (enAttente.size > 0) {
     const candidatureId = enAttente.values().next().value as string;
     enAttente.delete(candidatureId);
     const candidature = candidatureById.get(candidatureId)!;
+
+    const capaciteRestante = candidature.quotiteReferenceHeures - heldHours(candidatureId);
+    if (capaciteRestante <= 0) continue; // quota déjà atteint
+
     const mesVoeux = voeuxParCandidature.get(candidatureId) ?? [];
+    const tried = triedSet(candidatureId);
+    const held = heldSet(candidatureId);
+    let idx = voeuIndex.get(candidatureId) ?? 0;
+    let aProgresse = false;
 
-    let idx = prochainVoeuIndex.get(candidatureId) ?? 0;
-    while (idx < mesVoeux.length) {
-      const posteId = mesVoeux[idx].posteId;
-      idx++;
-      const poste = posteById.get(posteId);
-      if (!poste || !estCompatible(poste, candidature, defavorablePairs)) continue;
+    for (;;) {
+      let posteIdATester: string | null = null;
+      let horsVoeu = false;
 
-      const detenteurActuel = posteDetenuPar.get(posteId);
-      if (!detenteurActuel) {
-        posteDetenuPar.set(posteId, candidatureId);
+      while (idx < mesVoeux.length) {
+        const posteId = mesVoeux[idx].posteId;
+        idx++;
+        if (tried.has(posteId) || held.has(posteId)) continue;
+        posteIdATester = posteId;
         break;
       }
-      if (preferePourPoste(posteId, candidatureId, detenteurActuel)) {
-        posteDetenuPar.set(posteId, candidatureId);
+      if (posteIdATester == null) {
+        posteIdATester = prochainComplementHorsVoeu(candidature, tried, held);
+        horsVoeu = posteIdATester != null;
+      }
+      if (posteIdATester == null) break; // plus rien à tenter pour ce candidat
+
+      const poste = posteById.get(posteIdATester);
+      tried.add(posteIdATester);
+      if (!poste || !estCompatible(poste, candidature, defavorablePairs)) continue;
+      if (poste.quotiteHeures > capaciteRestante) continue; // ne dépasse jamais la quotité de référence
+
+      const detenteurActuel = posteDetenuPar.get(posteIdATester);
+      if (!detenteurActuel) {
+        posteDetenuPar.set(posteIdATester, candidatureId);
+        horsVoeuByPair.set(`${posteIdATester}|${candidatureId}`, horsVoeu);
+        held.add(posteIdATester);
+        heuresDetenues.set(candidatureId, heldHours(candidatureId) + poste.quotiteHeures);
+        aProgresse = true;
+        break;
+      }
+      if (preferePourPoste(posteIdATester, candidatureId, detenteurActuel)) {
+        posteDetenuPar.set(posteIdATester, candidatureId);
+        horsVoeuByPair.set(`${posteIdATester}|${candidatureId}`, horsVoeu);
+        held.add(posteIdATester);
+        heuresDetenues.set(candidatureId, heldHours(candidatureId) + poste.quotiteHeures);
+        aProgresse = true;
+
+        const ancienHeld = heldSet(detenteurActuel);
+        ancienHeld.delete(posteIdATester);
+        heuresDetenues.set(detenteurActuel, heldHours(detenteurActuel) - poste.quotiteHeures);
         enAttente.add(detenteurActuel); // reprend ses propositions là où il les avait laissées
         break;
       }
-      // Rejeté par ce poste — essaie le vœu suivant.
+      // Rejeté par ce poste — déjà marqué tenté, essaie l'item suivant dans ce même tour.
     }
-    prochainVoeuIndex.set(candidatureId, idx);
+
+    voeuIndex.set(candidatureId, idx);
+    if (aProgresse && candidature.quotiteReferenceHeures - heldHours(candidatureId) > 0) {
+      enAttente.add(candidatureId); // encore de la capacité à combler
+    }
   }
 
   const resultat: MouvementAffectationProposee[] = [];
   for (const [posteId, candidatureId] of posteDetenuPar) {
-    resultat.push({ posteId, candidatureId, rangPriorite: rangPrioriteParCandidature.get(candidatureId)! });
+    resultat.push({
+      posteId,
+      candidatureId,
+      rangPriorite: rangPrioriteParCandidature.get(candidatureId)!,
+      horsVoeu: horsVoeuByPair.get(`${posteId}|${candidatureId}`) ?? false,
+    });
   }
   return resultat;
 }

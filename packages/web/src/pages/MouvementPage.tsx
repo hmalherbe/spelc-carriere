@@ -1,16 +1,23 @@
 import { useEffect, useState } from "react";
-import { api, type Poste } from "../api.js";
+import { api, type Etablissement, type Poste } from "../api.js";
 import { useCampagneSelection, labelForCampagneCandidate } from "../CampagneContext.js";
 
 /** "Postes" — recensement des services vacants (V) / susceptibles de l'être (SV) pour une campagne
  * de mouvement. Voir packages/import/src/posteRecensementXlsxParser.ts pour le format d'import
- * accepté (modèle de l'annexe "Recensement" des circulaires académie de Nice). */
+ * accepté (modèle de l'annexe "Recensement" des circulaires académie de Nice). La quotité horaire
+ * (confirmé par l'union, 2026-12-21) est l'unité réelle d'un poste — un poste peut être un service
+ * complet (18h, 21h...) ou un complément partiel destiné à se combiner avec d'autres (voir l'onglet
+ * "Algorithme du placement"). Les établissements (coordonnées GPS comprises, pour rapprocher
+ * géographiquement les compléments de service) se gèrent dans la section dédiée ci-dessous. */
 export function MouvementPage() {
   const { candidates, campagneId } = useCampagneSelection(["MOUVEMENT"]);
 
   const [postes, setPostes] = useState<Poste[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [etablissements, setEtablissements] = useState<Etablissement[]>([]);
+  const [coordDraft, setCoordDraft] = useState<Record<string, { latitude: string; longitude: string }>>({});
 
   const [file, setFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
@@ -22,7 +29,7 @@ export function MouvementPage() {
     etablissementNom: "",
     numeroPoste: "",
     disciplineLibelle: "",
-    quotite: "1",
+    quotiteHeures: "18",
     statut: "VACANT" as Poste["statut"],
     motif: "",
   });
@@ -30,17 +37,34 @@ export function MouvementPage() {
   function load() {
     if (!campagneId) {
       setPostes([]);
+      setEtablissements([]);
       return;
     }
     setLoading(true);
-    api
-      .mouvementPostes(campagneId)
-      .then(setPostes)
+    Promise.all([api.mouvementPostes(campagneId), api.mouvementEtablissements(campagneId)])
+      .then(([p, e]) => {
+        setPostes(p);
+        setEtablissements(e);
+        setCoordDraft(Object.fromEntries(e.map((etab) => [etab.codeUai, { latitude: etab.latitude?.toString() ?? "", longitude: etab.longitude?.toString() ?? "" }])));
+      })
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
   }
 
   useEffect(load, [campagneId]);
+
+  async function submitCoordonnees(codeUai: string) {
+    const d = coordDraft[codeUai];
+    try {
+      await api.updateMouvementEtablissement(codeUai, {
+        latitude: d.latitude.trim() === "" ? null : Number(d.latitude),
+        longitude: d.longitude.trim() === "" ? null : Number(d.longitude),
+      });
+      load();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
 
   async function submitImport(e: React.FormEvent) {
     e.preventDefault();
@@ -68,12 +92,12 @@ export function MouvementPage() {
         etablissementNom: draft.etablissementNom,
         numeroPoste: draft.numeroPoste,
         disciplineLibelle: draft.disciplineLibelle || null,
-        quotite: Number(draft.quotite) || 1,
+        quotiteHeures: Number(draft.quotiteHeures) || 18,
         statut: draft.statut,
         motif: draft.motif || null,
       });
       setShowAdd(false);
-      setDraft({ etablissementCodeUai: "", etablissementNom: "", numeroPoste: "", disciplineLibelle: "", quotite: "1", statut: "VACANT", motif: "" });
+      setDraft({ etablissementCodeUai: "", etablissementNom: "", numeroPoste: "", disciplineLibelle: "", quotiteHeures: "18", statut: "VACANT", motif: "" });
       load();
     } catch (e) {
       setError(String(e));
@@ -157,8 +181,8 @@ export function MouvementPage() {
                 <input value={draft.disciplineLibelle} onChange={(e) => setDraft((d) => ({ ...d, disciplineLibelle: e.target.value }))} />
               </label>
               <label>
-                Quotité
-                <input type="number" step="0.1" min="0.1" max="1" value={draft.quotite} onChange={(e) => setDraft((d) => ({ ...d, quotite: e.target.value }))} />
+                Quotité (h)
+                <input type="number" step="0.5" min="0.5" value={draft.quotiteHeures} onChange={(e) => setDraft((d) => ({ ...d, quotiteHeures: e.target.value }))} />
               </label>
               <label>
                 Statut
@@ -185,7 +209,7 @@ export function MouvementPage() {
                   <th>Établissement</th>
                   <th>N° poste</th>
                   <th>Discipline</th>
-                  <th>Quotité</th>
+                  <th>Quotité (h)</th>
                   <th>Statut</th>
                   <th>Motif</th>
                   <th></th>
@@ -199,7 +223,7 @@ export function MouvementPage() {
                     </td>
                     <td>{p.numeroPoste}</td>
                     <td>{p.disciplineLibelle ?? p.disciplineCode ?? "—"}</td>
-                    <td>{p.quotite}</td>
+                    <td>{p.quotiteHeures}</td>
                     <td>
                       <select value={p.statut} onChange={(e) => updateStatut(p, e.target.value as Poste["statut"])}>
                         <option value="VACANT">Vacant</option>
@@ -210,6 +234,62 @@ export function MouvementPage() {
                     <td>
                       <button type="button" className="secondary" onClick={() => remove(p)}>
                         Supprimer
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+
+      {campagneId && (
+        <section className="card">
+          <h2>Établissements ({etablissements.length})</h2>
+          <p className="hint">
+            Coordonnées GPS saisies à la main (aucun géocodage automatique disponible) — utilisées par l'algorithme de placement pour
+            rapprocher géographiquement les compléments de service hors vœu (voir l'onglet "Algorithme du placement").
+          </p>
+          {etablissements.length === 0 ? (
+            <p className="hint">Aucun établissement pour cette campagne.</p>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Établissement</th>
+                  <th>Commune</th>
+                  <th>Latitude</th>
+                  <th>Longitude</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {etablissements.map((etab) => (
+                  <tr key={etab.codeUai}>
+                    <td>
+                      {etab.nom} <span className="hint">({etab.codeUai})</span>
+                    </td>
+                    <td>{etab.commune ?? "—"}</td>
+                    <td>
+                      <input
+                        type="number"
+                        step="0.0001"
+                        value={coordDraft[etab.codeUai]?.latitude ?? ""}
+                        onChange={(e) => setCoordDraft((d) => ({ ...d, [etab.codeUai]: { ...d[etab.codeUai], latitude: e.target.value } }))}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        step="0.0001"
+                        value={coordDraft[etab.codeUai]?.longitude ?? ""}
+                        onChange={(e) => setCoordDraft((d) => ({ ...d, [etab.codeUai]: { ...d[etab.codeUai], longitude: e.target.value } }))}
+                      />
+                    </td>
+                    <td>
+                      <button type="button" className="secondary" onClick={() => submitCoordonnees(etab.codeUai)}>
+                        Enregistrer
                       </button>
                     </td>
                   </tr>

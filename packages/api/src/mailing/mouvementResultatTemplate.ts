@@ -22,12 +22,22 @@ export interface MouvementResultatContext {
   logoDataUrl: string | null;
   socialLinks: MailingSocialLink[];
 
-  /** null si aucun poste ne lui est attribué. */
-  poste: { etablissementNom: string; numeroPoste: string; disciplineLibelle: string | null } | null;
+  /** Tableau vide si aucun poste ne lui est attribué. Plusieurs entrées = service partagé entre
+   * établissements (quotité de référence répartie sur plusieurs postes, voir
+   * CandidatureMouvement.quotiteReferenceHeures et computeMouvementPlacement, @spelc/domain). */
+  postes: { etablissementNom: string; numeroPoste: string; disciplineLibelle: string | null; quotiteHeures: number }[];
 }
 
 function p(html: string): string {
   return `<p>${html}</p>`;
+}
+
+function describePoste(poste: MouvementResultatContext["postes"][number]): string {
+  return (
+    `<strong>${escapeHtml(poste.etablissementNom)} — poste ${escapeHtml(poste.numeroPoste)}</strong>` +
+    (poste.disciplineLibelle ? ` (${escapeHtml(poste.disciplineLibelle)})` : "") +
+    ` — ${poste.quotiteHeures}h`
+  );
 }
 
 export function buildMouvementResultatEmail(ctx: MouvementResultatContext): { subject: string; html: string } {
@@ -39,13 +49,17 @@ export function buildMouvementResultatEmail(ctx: MouvementResultatContext): { su
   const elusFooter = buildElusFooter(ctx.commission, ctx.elus);
   const socialLinks = buildSocialLinks(ctx.socialLinks);
 
-  const resultatParagraph = ctx.poste
-    ? p(
-        `Le poste suivant vous est attribué : <strong>${escapeHtml(ctx.poste.etablissementNom)} — poste ${escapeHtml(ctx.poste.numeroPoste)}</strong>` +
-          (ctx.poste.disciplineLibelle ? ` (${escapeHtml(ctx.poste.disciplineLibelle)})` : "") +
-          ".",
-      )
-    : p("Aucun poste ne vous a été attribué à l'issue de cette commission.");
+  let resultatParagraph: string;
+  if (ctx.postes.length === 0) {
+    resultatParagraph = p("Aucun poste ne vous a été attribué à l'issue de cette commission.");
+  } else if (ctx.postes.length === 1) {
+    resultatParagraph = p(`Le poste suivant vous est attribué : ${describePoste(ctx.postes[0])}.`);
+  } else {
+    const totalHeures = ctx.postes.reduce((somme, poste) => somme + poste.quotiteHeures, 0);
+    resultatParagraph =
+      p(`Les postes suivants vous sont attribués, en service partagé (${totalHeures}h au total) :`) +
+      `<ul>${ctx.postes.map((poste) => `<li>${describePoste(poste)}</li>`).join("")}</ul>`;
+  }
 
   const body = [
     p(`<strong>${escapeHtml(ctx.commission)}${dateCcmaFr ? ` du ${dateCcmaFr}` : ""} — résultat du mouvement</strong>`),

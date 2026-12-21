@@ -147,6 +147,8 @@ export interface Etablissement {
   nom: string;
   commune: string | null;
   departement: string | null;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 export interface Poste {
@@ -156,7 +158,7 @@ export interface Poste {
   numeroPoste: string;
   disciplineCode: string | null;
   disciplineLibelle: string | null;
-  quotite: number;
+  quotiteHeures: number;
   statut: "VACANT" | "SUSCEPTIBLE_VACANT";
   motif: string | null;
   reserveChefEtablissement: boolean;
@@ -181,6 +183,7 @@ export interface CandidatureMouvement {
   ancienneteJours: number;
   disciplineCode: string | null;
   disciplineLibelle: string | null;
+  quotiteReferenceHeures: number;
   estEnseignantPublic: boolean;
   email: string | null;
   voeux: VoeuMouvement[];
@@ -207,7 +210,7 @@ export interface MouvementMailingRecipient {
   email: string | null;
   codePriorite: CodePriorite;
   ancienneteJours: number;
-  poste: { etablissementNom: string; numeroPoste: string; disciplineLibelle: string | null } | null;
+  postes: { etablissementNom: string; numeroPoste: string; disciplineLibelle: string | null; quotiteHeures: number }[];
   lastStatus: string | null;
 }
 
@@ -225,8 +228,9 @@ export interface AffectationMouvement {
   statut: "PROPOSE_ALGO" | "RETENU_CCMA" | "ACCEPTE" | "REFUSE" | "NOTIFIE";
   rangPriorite: number;
   manuel: boolean;
+  horsVoeu: boolean;
   poste: Poste;
-  candidature: { id: string; nomUsage: string; prenom: string; codePriorite: CodePriorite };
+  candidature: { id: string; nomUsage: string; prenom: string; codePriorite: CodePriorite; quotiteReferenceHeures: number };
 }
 
 export interface ComputedState {
@@ -955,7 +959,7 @@ export const api = {
       numeroPoste: string;
       disciplineCode?: string | null;
       disciplineLibelle?: string | null;
-      quotite: number;
+      quotiteHeures: number;
       statut: "VACANT" | "SUSCEPTIBLE_VACANT";
       motif?: string | null;
       reserveChefEtablissement?: boolean;
@@ -965,6 +969,10 @@ export const api = {
   updateMouvementPoste: (id: string, data: Partial<Omit<Poste, "id" | "campagneId" | "etablissement">>) =>
     request<Poste>(`/mouvement/postes/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteMouvementPoste: (id: string) => request<void>(`/mouvement/postes/${id}`, { method: "DELETE" }),
+
+  mouvementEtablissements: (campagneId: string) => request<Etablissement[]>(`/mouvement/etablissements?campagneId=${campagneId}`),
+  updateMouvementEtablissement: (codeUai: string, data: Partial<{ latitude: number | null; longitude: number | null }>) =>
+    request<Etablissement>(`/mouvement/etablissements/${codeUai}`, { method: "PATCH", body: JSON.stringify(data) }),
 
   mouvementCandidatures: (campagneId: string) => request<CandidatureMouvement[]>(`/mouvement/candidatures?campagneId=${campagneId}`),
   createMouvementCandidature: (
@@ -976,6 +984,7 @@ export const api = {
       ancienneteJours: number;
       disciplineCode?: string | null;
       disciplineLibelle?: string | null;
+      quotiteReferenceHeures: number;
       estEnseignantPublic?: boolean;
       email?: string | null;
     },
@@ -989,6 +998,7 @@ export const api = {
       ancienneteJours: number;
       disciplineCode: string | null;
       disciplineLibelle: string | null;
+      quotiteReferenceHeures: number;
       estEnseignantPublic: boolean;
       email: string | null;
     }>,

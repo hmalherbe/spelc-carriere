@@ -1,9 +1,11 @@
 /**
- * Génère un jeu de test complet pour le module "Mouvement des enseignants" : 10 disciplines,
- * 100 postes numérotés (répartis sur 10 établissements fictifs), 100 candidats avec leur codification
- * de priorité (A1 à E4), leurs vœux ordonnés, et un classement croissant (1, 2, 3...) des chefs
- * d'établissement par poste — uniquement pour vérifier le module en sandbox/démo, jamais à lancer en
- * production (voir le garde-fou ci-dessous).
+ * Génère un jeu de test complet pour le module "Mouvement des enseignants" : 11 disciplines (dont
+ * EPS et documentation, pour varier les quotités de référence 15h/18h/20h/36h), 100 postes numérotés
+ * (répartis sur 10 établissements fictifs géolocalisés, quotité horaire variée — services complets
+ * et compléments partiels), 100 candidats avec leur codification de priorité (A1 à E4), leurs vœux
+ * ordonnés, et un classement croissant (1, 2, 3...) des chefs d'établissement par poste —
+ * uniquement pour vérifier le module en sandbox/démo, jamais à lancer en production (voir le
+ * garde-fou ci-dessous).
  *
  * Toutes les données sont clairement synthétiques (noms "CANDIDAT-NN", établissements "Établissement
  * test N", code UAI "TESTxxx") — aucune personne ou établissement réel. Rejoue entièrement la même
@@ -12,12 +14,12 @@
  * Usage : npm run seed:mouvement-test --workspace=@spelc/api
  */
 import { PrismaClient } from "@prisma/client";
-import { CODE_PRIORITE_ORDER, type CodePriorite } from "@spelc/domain";
+import { CODE_PRIORITE_ORDER, inferQuotiteReferenceHeures, type CodePriorite } from "@spelc/domain";
 
 const prisma = new PrismaClient();
 
 const TEST_ANNEE_SCOLAIRE = "TEST-MOUVEMENT";
-const NB_DISCIPLINES = 10;
+const NB_DISCIPLINES = 11;
 const NB_ETABLISSEMENTS = 10;
 const NB_POSTES = 100; // 10 par établissement
 const NB_CANDIDATS = 100;
@@ -31,10 +33,28 @@ const DISCIPLINES = [
   { code: "0520", libelle: "Espagnol" },
   { code: "0600", libelle: "Sciences physiques" },
   { code: "0700", libelle: "Sciences de la vie et de la Terre" },
-  { code: "0800", libelle: "Éducation physique et sportive" },
+  { code: "0800", libelle: "Éducation physique et sportive" }, // 20h (EPS, voir inferQuotiteReferenceHeures)
   { code: "0900", libelle: "Économie-gestion" },
+  { code: "1400", libelle: "Documentation" }, // 36h (documentaliste, voir inferQuotiteReferenceHeures)
 ];
 if (DISCIPLINES.length !== NB_DISCIPLINES) throw new Error("DISCIPLINES doit avoir exactement NB_DISCIPLINES entrées");
+
+const CORPS = ["CERTIFIE", "CERTIFIE", "CERTIFIE", "AGREGE"] as const; // ~75% certifié, 25% agrégé
+
+/** Quotité horaire de référence d'un service complet pour cette discipline (hors corps agrégé, géré
+ * à part par inferQuotiteReferenceHeures) — sert à dimensionner les postes de test eux-mêmes. */
+function quotitePleineDiscipline(disciplineLibelle: string): number {
+  return inferQuotiteReferenceHeures(disciplineLibelle, "CERTIFIE");
+}
+
+/** Deux bassins géographiques fictifs (06/83), chacun avec une légère dispersion aléatoire — pour
+ * exercer le rapprochement géographique des compléments de service hors vœu (voir
+ * computeMouvementPlacement, @spelc/domain) sur un jeu de test réaliste (ni tous au même point, ni
+ * tous à distance égale). */
+function coordonneesFictives(departement: string): { latitude: number; longitude: number } {
+  const centre = departement === "06" ? { latitude: 43.7, longitude: 7.26 } : { latitude: 43.12, longitude: 5.93 };
+  return { latitude: centre.latitude + (Math.random() - 0.5) * 0.3, longitude: centre.longitude + (Math.random() - 0.5) * 0.3 };
+}
 
 function randomInt(min: number, max: number): number {
   return min + Math.floor(Math.random() * (max - min + 1));
@@ -80,25 +100,31 @@ async function main() {
     });
   }
 
-  console.log(`${NB_ETABLISSEMENTS} établissements de test...`);
+  console.log(`${NB_ETABLISSEMENTS} établissements de test (avec coordonnées fictives)...`);
   const etablissements = [];
   for (let e = 1; e <= NB_ETABLISSEMENTS; e++) {
     const codeUai = `TEST${String(e).padStart(3, "0")}`;
-    const etab = await prisma.etablissement.upsert({
-      where: { codeUai },
-      update: {},
-      create: { codeUai, nom: `Établissement test ${e}`, commune: "Ville-Test", departement: e % 2 === 0 ? "06" : "83" },
-    });
+    const departement = e % 2 === 0 ? "06" : "83";
+    // Etablissement est un registre global (pas purgé avec la campagne de test ci-dessus) : met à
+    // jour les coordonnées même sur un établissement déjà présent d'un run précédent, pour que ce
+    // script reste idempotent (sinon un établissement créé avant l'ajout des coordonnées GPS
+    // resterait éternellement sans latitude/longitude).
+    const donnees = { nom: `Établissement test ${e}`, commune: "Ville-Test", departement, ...coordonneesFictives(departement) };
+    const etab = await prisma.etablissement.upsert({ where: { codeUai }, update: donnees, create: { codeUai, ...donnees } });
     etablissements.push(etab);
   }
 
-  console.log(`${NB_POSTES} postes (10 par établissement)...`);
+  console.log(`${NB_POSTES} postes (10 par établissement), quotité horaire variée (complets et compléments partiels)...`);
   const postes = [];
   let posteIndex = 0;
   for (const etab of etablissements) {
     for (let n = 1; n <= NB_POSTES / NB_ETABLISSEMENTS; n++) {
       posteIndex++;
       const discipline = DISCIPLINES[posteIndex % DISCIPLINES.length];
+      const quotitePleine = quotitePleineDiscipline(discipline.libelle);
+      // 1 poste sur 5 : un complément partiel (moitié de la quotité pleine) plutôt qu'un service
+      // complet — pour exercer la combinaison de plusieurs postes par l'algorithme de placement.
+      const partiel = posteIndex % 5 === 0;
       const poste = await prisma.poste.create({
         data: {
           campagneId: campagne.id,
@@ -106,9 +132,9 @@ async function main() {
           numeroPoste: String(n),
           disciplineCode: discipline.code,
           disciplineLibelle: discipline.libelle,
-          quotite: posteIndex % 5 === 0 ? 0.5 : 1,
-          statut: posteIndex % 5 === 0 ? "SUSCEPTIBLE_VACANT" : "VACANT",
-          motif: posteIndex % 5 === 0 ? "Demande de mutation" : "Création de poste",
+          quotiteHeures: partiel ? Math.round(quotitePleine / 2) : quotitePleine,
+          statut: partiel ? "SUSCEPTIBLE_VACANT" : "VACANT",
+          motif: partiel ? "Demande de mutation" : "Création de poste",
         },
       });
       postes.push(poste);
@@ -120,6 +146,7 @@ async function main() {
   for (let c = 1; c <= NB_CANDIDATS; c++) {
     const codePriorite: CodePriorite = CODE_PRIORITE_ORDER[c % CODE_PRIORITE_ORDER.length];
     const discipline = DISCIPLINES[c % DISCIPLINES.length];
+    const corps = pick(CORPS);
     const candidature = await prisma.candidatureMouvement.create({
       data: {
         campagneId: campagne.id,
@@ -129,6 +156,7 @@ async function main() {
         ancienneteJours: randomInt(0, 10000),
         disciplineCode: discipline.code,
         disciplineLibelle: discipline.libelle,
+        quotiteReferenceHeures: inferQuotiteReferenceHeures(discipline.libelle, corps),
         email: `candidat${String(c).padStart(3, "0")}@example.org`,
       },
     });

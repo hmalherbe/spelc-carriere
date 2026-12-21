@@ -12,9 +12,12 @@ const STATUT_LABEL: Record<AffectationMouvement["statut"], string> = {
 };
 
 /** Placement proposé — calculé par computeMouvementPlacement (@spelc/domain) à partir des vœux, du
- * code de priorité et des avis défavorables des chefs d'établissement. Simulation/aide à la
- * décision, jamais la décision finale : chaque ligne reste éditable à la main (voir
- * AffectationMouvement.manuel), pour suivre le résultat réel une fois connu. */
+ * code de priorité, des avis défavorables des chefs d'établissement, et de la quotité horaire d'un
+ * candidat (il peut détenir PLUSIEURS postes dont la somme ne dépasse jamais sa quotité de
+ * référence — service partagé, confirmé par l'union, 2026-12-21 ; voir la colonne "Hors vœu" pour un
+ * complément de service que le candidat n'avait pas demandé). Simulation/aide à la décision, jamais
+ * la décision finale : chaque ligne reste éditable à la main (voir AffectationMouvement.manuel),
+ * pour suivre le résultat réel une fois connu. */
 export function MouvementPlacementPage() {
   const { candidates: campagnes, campagneId } = useCampagneSelection(["MOUVEMENT"]);
 
@@ -72,17 +75,13 @@ export function MouvementPlacementPage() {
     return [...set].sort();
   }, [affectations]);
 
-  // Pour chaque candidat, les (poste, établissement) où il est déjà retenu — sert à exclure, dans
-  // la liste déroulante "Candidat" d'une ligne, quiconque est déjà proposé sur un AUTRE
-  // établissement (voir candidatsSelectionnablesPour ci-dessous ; un même candidat sur 2 postes du
-  // MÊME établissement reste autorisé, cas explicitement demandé par l'union, 2026-12-21).
-  const etablissementsParCandidat = useMemo(() => {
-    const map = new Map<string, { posteId: string; etablissementId: string }[]>();
-    for (const a of affectations) {
-      const liste = map.get(a.candidature.id) ?? [];
-      liste.push({ posteId: a.posteId, etablissementId: a.poste.etablissement.codeUai });
-      map.set(a.candidature.id, liste);
-    }
+  // Pour chaque candidat, la somme des quotiteHeures qu'il détient déjà sur CE calcul — sert à
+  // exclure, dans la liste déroulante "Candidat" d'une ligne, quiconque dépasserait sa quotité de
+  // référence en prenant aussi ce poste (il peut en revanche détenir plusieurs postes, y compris
+  // dans des établissements différents — service partagé, confirmé par l'union, 2026-12-21).
+  const heuresTotalesParCandidat = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of affectations) map.set(a.candidature.id, (map.get(a.candidature.id) ?? 0) + a.poste.quotiteHeures);
     return map;
   }, [affectations]);
 
@@ -91,11 +90,8 @@ export function MouvementPlacementPage() {
     return candidatures.filter((c) => {
       if (c.id === affectation.candidature.id) return true; // toujours garder la valeur actuelle
       if (disciplinePoste && c.disciplineCode && c.disciplineCode !== disciplinePoste) return false;
-      const ailleurs = etablissementsParCandidat.get(c.id) ?? [];
-      const dejaAilleurs = ailleurs.some(
-        (p) => p.posteId !== affectation.posteId && p.etablissementId !== affectation.poste.etablissement.codeUai,
-      );
-      return !dejaAilleurs;
+      const heuresDejaDetenues = heuresTotalesParCandidat.get(c.id) ?? 0;
+      return heuresDejaDetenues + affectation.poste.quotiteHeures <= c.quotiteReferenceHeures;
     });
   }
 
@@ -151,8 +147,10 @@ export function MouvementPlacementPage() {
         <h2>Placement proposé</h2>
         {campagnes.length === 0 && <p className="hint">Aucune campagne de mouvement pour l'année scolaire sélectionnée.</p>}
         <p className="hint">
-          Calculé à partir des vœux, du code de priorité (A1 à E4) et des avis défavorables des chefs d'établissement — une simulation,
-          jamais la décision finale de la CCMA/CCMI. Un recalcul ne touche jamais une ligne déjà corrigée à la main ci-dessous.
+          Calculé à partir des vœux, du code de priorité (A1 à E4), des avis défavorables des chefs d'établissement et de la quotité
+          horaire (un candidat peut détenir plusieurs postes, en service partagé, sans jamais dépasser sa quotité de référence) — une
+          simulation, jamais la décision finale de la CCMA/CCMI. Un recalcul ne touche jamais une ligne déjà corrigée à la main
+          ci-dessous.
         </p>
         {campagneId && (
           <button type="button" onClick={compute} disabled={computing}>
@@ -253,6 +251,8 @@ export function MouvementPlacementPage() {
                         <option value="non">Non</option>
                       </select>
                     </th>
+                    <th>Quotité candidat</th>
+                    <th>Hors vœu</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -260,7 +260,7 @@ export function MouvementPlacementPage() {
                     <tr key={a.id}>
                       <td>{a.poste.disciplineLibelle ?? a.poste.disciplineCode ?? "—"}</td>
                       <td>
-                        {a.poste.etablissement.nom} — poste {a.poste.numeroPoste}
+                        {a.poste.etablissement.nom} — poste {a.poste.numeroPoste} ({a.poste.quotiteHeures}h)
                       </td>
                       <td>
                         <select value={a.candidature.id} onChange={(e) => updateCandidat(a.id, e.target.value)}>
@@ -285,6 +285,10 @@ export function MouvementPlacementPage() {
                       <td>
                         <span className={`badge ${a.manuel ? "badge-auto_confirmed" : "badge-non_adherent"}`}>{a.manuel ? "Oui" : "Non"}</span>
                       </td>
+                      <td>
+                        {heuresTotalesParCandidat.get(a.candidature.id) ?? 0}h / {a.candidature.quotiteReferenceHeures}h
+                      </td>
+                      <td>{a.horsVoeu && <span className="badge badge-non_adherent">Complément</span>}</td>
                     </tr>
                   ))}
                 </tbody>
