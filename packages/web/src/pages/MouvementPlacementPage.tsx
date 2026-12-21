@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, type AffectationMouvement } from "../api.js";
 import { useCampagneSelection } from "../CampagneContext.js";
 import { formatPrenom } from "../format.js";
@@ -38,6 +38,18 @@ export function MouvementPlacementPage() {
   }
 
   useEffect(load, [campagneId]);
+
+  const affectationsTriees = useMemo(() => {
+    return [...affectations].sort((a, b) => {
+      const disciplineA = a.poste.disciplineLibelle ?? a.poste.disciplineCode ?? "";
+      const disciplineB = b.poste.disciplineLibelle ?? b.poste.disciplineCode ?? "";
+      if (disciplineA !== disciplineB) return disciplineA.localeCompare(disciplineB);
+      const etablissementA = a.poste.etablissement.nom;
+      const etablissementB = b.poste.etablissement.nom;
+      if (etablissementA !== etablissementB) return etablissementA.localeCompare(etablissementB);
+      return a.poste.numeroPoste.localeCompare(b.poste.numeroPoste, undefined, { numeric: true });
+    });
+  }, [affectations]);
 
   async function compute() {
     if (!campagneId) return;
@@ -91,6 +103,7 @@ export function MouvementPlacementPage() {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th>Discipline</th>
                   <th>Établissement / poste</th>
                   <th>Candidat</th>
                   <th>Priorité</th>
@@ -100,8 +113,9 @@ export function MouvementPlacementPage() {
                 </tr>
               </thead>
               <tbody>
-                {affectations.map((a) => (
+                {affectationsTriees.map((a) => (
                   <tr key={a.id}>
+                    <td>{a.poste.disciplineLibelle ?? a.poste.disciplineCode ?? "—"}</td>
                     <td>
                       {a.poste.etablissement.nom} — poste {a.poste.numeroPoste}
                     </td>
