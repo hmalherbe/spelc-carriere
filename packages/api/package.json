@@ -8,6 +8,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "seed": "tsx prisma/seed.ts",
+    "seed:mouvement-test": "tsx prisma/seedMouvementTest.ts",
     "test": "vitest run",
     "prisma:validate": "prisma validate",
     "prisma:format": "prisma format",
