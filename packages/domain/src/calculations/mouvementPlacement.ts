@@ -155,9 +155,11 @@ function haversineKm(a: MouvementEtablissement | undefined, b: MouvementEtabliss
  * un candidat propose d'abord ses vœux déclarés dans l'ordre, en s'arrêtant sur chacun tant que la
  * somme des quotiteHeures qu'il détient déjà ne dépasse pas sa quotiteReferenceHeures (jamais
  * franchie) ; une fois tous ses vœux épuisés, s'il lui manque encore des heures, il complète avec le
- * poste compatible restant le plus proche géographiquement (distance à vol d'oiseau, voir
- * haversineKm) de son ou ses poste(s) déjà obtenu(s) — un "service partagé" que le candidat n'avait
- * pas demandé en vœu (voir MouvementAffectationProposee.horsVoeu). Un poste libre accepte toute
+ * poste compatible restant qui comble le MIEUX sa quotité (le plus petit écart restant une fois pris
+ * — pour limiter les quotités incomplètes, confirmé par l'union, 2026-12-21), la proximité
+ * géographique (distance à vol d'oiseau, voir haversineKm) de son ou ses poste(s) déjà obtenu(s) ne
+ * départageant qu'à écart égal — un "service partagé" que le candidat n'avait pas demandé en vœu
+ * (voir MouvementAffectationProposee.horsVoeu). Un poste libre accepte toute
  * proposition compatible qui tient dans la capacité restante du candidat ; un poste déjà tenu ne
  * change de titulaire que si le nouveau candidat lui est préférable (voir `preferePourPoste`
  * ci-dessous), auquel cas l'ancien titulaire reprend ses propositions là où il les avait laissées
@@ -275,18 +277,26 @@ export function computeMouvementPlacement(
   }
 
   /** Parmi tous les postes compatibles non encore tentés par ce candidat (hors de ses propres
-   * vœux, tous épuisés à ce stade), le plus proche géographiquement de ses postes déjà détenus —
-   * départage par id de poste pour un résultat déterministe à distance égale (notamment quand
-   * aucune coordonnée n'est connue). */
-  function prochainComplementHorsVoeu(candidature: MouvementCandidature, tried: Set<string>, held: Set<string>): string | null {
+   * vœux, tous épuisés à ce stade) ET qui tiennent dans sa capacité restante, celui qui la comble le
+   * MIEUX (le plus petit écart restant une fois pris) l'emporte — pour minimiser les quotités
+   * incomplètes, confirmé par l'union (2026-12-21) comme prioritaire sur la proximité géographique,
+   * qui ne départage plus qu'à écart égal (puis l'id de poste, pour un résultat déterministe quand
+   * aucune coordonnée n'est connue). Un poste trop grand pour la capacité restante n'est jamais
+   * sélectionné ici — il reste disponible (jamais marqué tenté) pour un tour ultérieur si cette
+   * capacité augmente (le candidat perd un poste ailleurs), plutôt que définitivement écarté. */
+  function prochainComplementHorsVoeu(candidature: MouvementCandidature, tried: Set<string>, held: Set<string>, capaciteRestante: number): string | null {
     let meilleur: MouvementPoste | null = null;
+    let meilleurEcart = Infinity;
     let meilleureDistance = Infinity;
     for (const poste of postes) {
       if (tried.has(poste.id) || held.has(poste.id)) continue;
       if (!estCompatible(poste, candidature, defavorablePairs)) continue;
+      if (poste.quotiteHeures > capaciteRestante) continue;
+      const ecart = capaciteRestante - poste.quotiteHeures;
       const d = distanceAuPlusProcheDetenu(poste, held);
-      if (d < meilleureDistance || (d === meilleureDistance && (!meilleur || poste.id < meilleur.id))) {
+      if (ecart < meilleurEcart || (ecart === meilleurEcart && (d < meilleureDistance || (d === meilleureDistance && (!meilleur || poste.id < meilleur.id))))) {
         meilleur = poste;
+        meilleurEcart = ecart;
         meilleureDistance = d;
       }
     }
@@ -319,7 +329,7 @@ export function computeMouvementPlacement(
         break;
       }
       if (posteIdATester == null) {
-        posteIdATester = prochainComplementHorsVoeu(candidature, tried, held);
+        posteIdATester = prochainComplementHorsVoeu(candidature, tried, held, capaciteRestante);
         horsVoeu = posteIdATester != null;
       }
       if (posteIdATester == null) break; // plus rien à tenter pour ce candidat

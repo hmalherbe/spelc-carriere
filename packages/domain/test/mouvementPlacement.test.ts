@@ -285,6 +285,45 @@ describe("computeMouvementPlacement", () => {
       // poste) ne peut faire gagner B1.
       expect(result).toEqual([{ posteId: "P-proche", candidatureId: "C_A1", rangPriorite: 1, horsVoeu: true }]);
     });
+
+    it("comble le MIEUX la quotité restante avant de regarder la proximité (moins de quotités incomplètes, confirmé par l'union, 2026-12-21)", () => {
+      // Il reste 10h à combler. Un poste de 4h, plus PROCHE, laisserait un reliquat de 6h ; un
+      // poste de 10h, plus LOIN, comble exactement — ce dernier doit l'emporter malgré la distance.
+      const result = computeMouvementPlacement(
+        [
+          poste("P-principal", { etablissementId: "E-principal", quotiteHeures: 8 }),
+          poste("P-proche-insuffisant", { etablissementId: "E-proche", quotiteHeures: 4 }),
+          poste("P-loin-exact", { etablissementId: "E-loin", quotiteHeures: 10 }),
+        ],
+        [candidature("C1", { quotiteReferenceHeures: 18 })],
+        [{ candidatureId: "C1", rang: 1, posteId: "P-principal" }],
+        [],
+        [etabProche, etabLoin, etabPrincipal],
+      );
+      expect(result).toContainEqual({ posteId: "P-loin-exact", candidatureId: "C1", rangPriorite: 1, horsVoeu: true });
+      expect(result).not.toContainEqual(expect.objectContaining({ posteId: "P-proche-insuffisant" }));
+      expect(result).toHaveLength(2);
+    });
+
+    it("un poste trop grand pour la capacité restante redevient disponible si le candidat perd ensuite le poste qui limitait cette capacité (jamais définitivement écarté)", () => {
+      // C1 (B1, 18h) prend d'abord P-principal (9h, son seul vœu) : il lui reste 9h, insuffisant
+      // pour P-grand (18h), jamais même tenté à ce stade. C2 (A1, 9h — priorité supérieure) évince
+      // ensuite C1 de P-principal : C1 retrouve alors 18h de capacité et peut reprendre P-grand,
+      // qu'un calcul figé au premier essai aurait laissé définitivement écarté.
+      const result = computeMouvementPlacement(
+        [poste("P-principal", { etablissementId: "E-principal", quotiteHeures: 9 }), poste("P-grand", { etablissementId: "E-loin", quotiteHeures: 18 })],
+        [candidature("C1", { codePriorite: "B1", quotiteReferenceHeures: 18 }), candidature("C2", { codePriorite: "A1", quotiteReferenceHeures: 9 })],
+        [
+          { candidatureId: "C1", rang: 1, posteId: "P-principal" },
+          { candidatureId: "C2", rang: 1, posteId: "P-principal" },
+        ],
+        [],
+        [etabProche, etabLoin, etabPrincipal],
+      );
+      expect(result).toContainEqual({ posteId: "P-principal", candidatureId: "C2", rangPriorite: 1, horsVoeu: false });
+      expect(result).toContainEqual({ posteId: "P-grand", candidatureId: "C1", rangPriorite: 2, horsVoeu: true });
+      expect(result).toHaveLength(2);
+    });
   });
 });
 

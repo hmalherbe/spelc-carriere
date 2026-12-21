@@ -76,13 +76,16 @@ export function MouvementAlgorithmePage() {
         <h2>Complément de service hors vœu (service partagé)</h2>
         <p>
           Une fois tous ses vœux épuisés, si un candidat n'a toujours pas atteint sa quotité de référence, l'algorithme lui
-          propose en complément le poste compatible restant le plus proche géographiquement (à vol d'oiseau, coordonnées GPS
-          saisies à la main dans l'onglet "Postes") de son ou ses poste(s) déjà obtenu(s) — un poste qu'il n'avait{" "}
-          <strong>pas</strong> demandé en vœu. Signalé par le badge "Complément" dans l'onglet "Placement proposé". Si aucune
-          coordonnée n'est connue pour un établissement, il reste éligible en complément, simplement jamais préféré
-          géographiquement à un autre dont la distance est connue. Un candidat reste sur une quotité partielle si ni ses vœux ni
-          aucun complément compatible ne suffisent à l'atteindre — jamais forcé sur un poste incompatible (discipline, réservé,
-          avis défavorable).
+          propose en complément le poste compatible restant qui comble le <strong>mieux</strong> sa quotité (le plus petit
+          reliquat une fois pris — pour limiter les services incomplets) — un poste qu'il n'avait <strong>pas</strong> demandé
+          en vœu. À reliquat égal entre plusieurs postes, le plus proche géographiquement (à vol d'oiseau, coordonnées GPS
+          saisies à la main dans l'onglet "Postes") de son ou ses poste(s) déjà obtenu(s) l'emporte. Signalé par le badge
+          "Complément" dans l'onglet "Placement proposé". Si aucune coordonnée n'est connue pour un établissement, il reste
+          éligible en complément, simplement jamais préféré géographiquement à un autre dont la distance est connue. Un poste
+          trop grand pour la capacité restante d'un candidat n'est jamais écarté définitivement : il redevient disponible si ce
+          candidat perd ensuite un autre poste et retrouve assez de capacité. Un candidat reste sur une quotité partielle si ni
+          ses vœux ni aucun complément compatible ne suffisent à l'atteindre — jamais forcé sur un poste incompatible
+          (discipline, réservé, avis défavorable).
         </p>
       </section>
     </div>
