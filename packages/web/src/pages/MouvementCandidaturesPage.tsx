@@ -47,6 +47,16 @@ export function MouvementCandidaturesPage() {
   useEffect(load, [campagneId]);
 
   const posteById = useMemo(() => new Map(postes.map((p) => [p.id, p])), [postes]);
+  const expandedCandidature = candidatures.find((c) => c.id === expandedId) ?? null;
+  // Même règle de compatibilité que l'algorithme de placement (computeMouvementPlacement,
+  // @spelc/domain) : un poste d'une autre discipline que le candidat est de toute façon exclu du
+  // calcul, donc jamais proposable comme vœu ici — sauf si l'un des deux n'a pas de discipline
+  // renseignée, auquel cas aucune vérification n'est possible.
+  const postesCompatibles = useMemo(() => {
+    const disciplineCandidat = expandedCandidature?.disciplineCode;
+    if (!disciplineCandidat) return postes;
+    return postes.filter((p) => !p.disciplineCode || p.disciplineCode === disciplineCandidat);
+  }, [postes, expandedCandidature]);
 
   async function submitAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -228,7 +238,7 @@ export function MouvementCandidaturesPage() {
             <div className="inline-form">
               <select value={addingVoeuPosteId} onChange={(e) => setAddingVoeuPosteId(e.target.value)}>
                 <option value="">— ajouter un vœu —</option>
-                {postes
+                {postesCompatibles
                   .filter((p) => !voeuxDraft.includes(p.id))
                   .map((p) => (
                     <option key={p.id} value={p.id}>
@@ -236,6 +246,12 @@ export function MouvementCandidaturesPage() {
                     </option>
                   ))}
               </select>
+              {expandedCandidature?.disciplineCode && postesCompatibles.length < postes.length && (
+                <p className="hint">
+                  Filtré sur la discipline de {expandedCandidature.nomUsage} ({expandedCandidature.disciplineLibelle ?? expandedCandidature.disciplineCode}) —
+                  un poste d'une autre discipline serait de toute façon exclu du calcul du placement.
+                </p>
+              )}
               <button type="button" onClick={addVoeu} disabled={!addingVoeuPosteId || voeuxDraft.length >= 20}>
                 Ajouter
               </button>
