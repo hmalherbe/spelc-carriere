@@ -2,6 +2,9 @@ import ExcelJS from "exceljs";
 import { CODE_PRIORITE_ORDER, type CodePriorite } from "@spelc/domain";
 
 export interface CandidatureMouvementRecord {
+  /** Position de la ligne source dans le fichier — permet de rattacher un avertissement de
+   * résolution (poste introuvable pour l'un des vœux) à la bonne ligne une fois le fichier parsé. */
+  rowNumber: number;
   nomUsage: string;
   prenom: string;
   codePriorite: CodePriorite;
@@ -13,26 +16,39 @@ export interface CandidatureMouvementRecord {
   quotiteReferenceHeures: number | null;
   estEnseignantPublic: boolean;
   email: string | null;
+  /** Vœux lus sur la même ligne, dans des colonnes "Vœu 1" à "Vœu 20" (voir le doc comment de la
+   * fonction) — vide si le fichier n'a aucune colonne de ce type (un fichier "candidatures
+   * seulement", sans vœux : voir CandidatureMouvementParseResult.hasVoeuxColumns). */
+  voeux: { rang: number; codeUai: string; numeroPoste: string }[];
 }
 
 export interface CandidatureMouvementParseResult {
   records: CandidatureMouvementRecord[];
-  /** Une ligne ignorée (nom/prénom ou code de priorité manquant/non reconnu), par position dans le fichier. */
+  /** Une ligne ignorée (nom/prénom ou code de priorité manquant/non reconnu), ou un vœu mal formé
+   * (ligne conservée, ce seul vœu ignoré), par position dans le fichier. */
   warnings: { rowNumber: number; reason: string }[];
+  /** true si le fichier contient au moins une colonne "Vœu N" — sinon `records[].voeux` est
+   * toujours vide, et l'import (voir routes/mouvement.ts) ne touche jamais les vœux déjà existants
+   * des candidats (un fichier "candidatures seulement" ne doit jamais les effacer). */
+  hasVoeuxColumns: boolean;
 }
 
 /**
- * Parses un fichier Excel de candidatures au mouvement — une ligne par candidat. Aucun format
+ * Parses un fichier Excel de candidatures au mouvement — une ligne par candidat, avec éventuellement
+ * ses vœux sur la même ligne (colonnes "Vœu 1" à "Vœu 20", confirmé par l'union, 2026-12-22, pour
+ * n'avoir qu'un seul fichier à préparer plutôt que deux) : chaque cellule contient
+ * "<Code UAI>/<Numéro de poste>" (ex. "0060001A/3"), vide si ce rang n'est pas utilisé. Aucun format
  * d'export académique confirmé pour ce fichier (contrairement au recensement des postes, voir
  * posteRecensementXlsxParser.ts) : colonnes tolérées par alias, comme le reste de ce module, pour
- * s'adapter à ce que l'union reçoit réellement plutôt qu'imposer un gabarit rigide.
+ * s'adapter à ce que l'union reçoit réellement plutôt qu'imposer un gabarit rigide. Le format "long"
+ * (une ligne par vœu) reste disponible séparément pour qui le préfère — voir voeuMouvementXlsxParser.ts.
  */
 export async function parseCandidatureMouvementXlsx(buffer: Buffer): Promise<CandidatureMouvementParseResult> {
   const workbook = new ExcelJS.Workbook();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await workbook.xlsx.load(buffer as any);
   const sheet = workbook.worksheets[0];
-  if (!sheet) return { records: [], warnings: [] };
+  if (!sheet) return { records: [], warnings: [], hasVoeuxColumns: false };
 
   const headerRow = sheet.getRow(1);
   const columnIndex = new Map<string, number>();
@@ -48,6 +64,15 @@ export async function parseCandidatureMouvementXlsx(buffer: Buffer): Promise<Can
     }
     return null;
   }
+
+  // "Vœu" contient le ligature "œ" (U+0153), que normalizeHeader ne décompose PAS (ce n'est pas une
+  // lettre + diacritique) : les deux graphies ("vœu"/"voeu") doivent donc être testées séparément.
+  const voeuColumns: { rang: number; col: number }[] = [];
+  for (let rang = 1; rang <= 20; rang++) {
+    const col = columnIndex.get(`voeu ${rang}`) ?? columnIndex.get(`vœu ${rang}`);
+    if (col) voeuColumns.push({ rang, col });
+  }
+  const hasVoeuxColumns = voeuColumns.length > 0;
 
   const col = {
     nomUsage: findColumn(["nom", "nom d usage", "nom usage"]),
@@ -90,7 +115,22 @@ export async function parseCandidatureMouvementXlsx(buffer: Buffer): Promise<Can
 
     const estEnseignantPublicRaw = col.estEnseignantPublic ? normalizeHeader(cellToString(row.getCell(col.estEnseignantPublic).value)) : "";
 
+    const voeux: CandidatureMouvementRecord["voeux"] = [];
+    for (const { rang, col: voeuCol } of voeuColumns) {
+      const raw = cellToString(row.getCell(voeuCol).value).trim();
+      if (!raw) continue;
+      const sepIndex = raw.indexOf("/");
+      const codeUai = sepIndex > 0 ? raw.slice(0, sepIndex).trim() : "";
+      const numeroPoste = sepIndex > 0 ? raw.slice(sepIndex + 1).trim() : "";
+      if (!codeUai || !numeroPoste) {
+        warnings.push({ rowNumber, reason: `Vœu ${rang} mal formé ("${raw}") — attendu "Code UAI/Numéro de poste"` });
+        continue;
+      }
+      voeux.push({ rang, codeUai, numeroPoste });
+    }
+
     records.push({
+      rowNumber,
       nomUsage,
       prenom,
       codePriorite,
@@ -100,10 +140,11 @@ export async function parseCandidatureMouvementXlsx(buffer: Buffer): Promise<Can
       quotiteReferenceHeures,
       estEnseignantPublic: estEnseignantPublicRaw === "oui" || estEnseignantPublicRaw === "o" || estEnseignantPublicRaw === "x",
       email: col.email ? cellToString(row.getCell(col.email).value).trim() || null : null,
+      voeux,
     });
   });
 
-  return { records, warnings };
+  return { records, warnings, hasVoeuxColumns };
 }
 
 function parseAncienneteJours(value: ExcelJS.CellValue): number {

@@ -19,6 +19,7 @@ describe("parseCandidatureMouvementXlsx", () => {
     expect(warnings).toEqual([]);
     expect(records).toEqual([
       {
+        rowNumber: 2,
         nomUsage: "DUPONT",
         prenom: "Test",
         codePriorite: "B2",
@@ -28,8 +29,55 @@ describe("parseCandidatureMouvementXlsx", () => {
         quotiteReferenceHeures: 18,
         estEnseignantPublic: false,
         email: "test.dupont@example.org",
+        voeux: [],
       },
     ]);
+  });
+
+  it("reads vœux on the same row when 'Vœu N' columns are present", async () => {
+    const buffer = await buildXlsx([
+      ["Nom", "Prenom", "Code priorite", "Voeu 1", "Voeu 2"],
+      ["DUPONT", "Test", "B2", "0060001A/3", "0830001A/7"],
+    ]);
+    const { records, warnings, hasVoeuxColumns } = await parseCandidatureMouvementXlsx(buffer);
+    expect(warnings).toEqual([]);
+    expect(hasVoeuxColumns).toBe(true);
+    expect(records[0].voeux).toEqual([
+      { rang: 1, codeUai: "0060001A", numeroPoste: "3" },
+      { rang: 2, codeUai: "0830001A", numeroPoste: "7" },
+    ]);
+  });
+
+  it("recognizes the 'Vœu N' header spelled with the œ ligature", async () => {
+    const buffer = await buildXlsx([
+      ["Nom", "Prenom", "Code priorite", "Vœu 1"],
+      ["DUPONT", "Test", "B2", "0060001A/3"],
+    ]);
+    const { records, hasVoeuxColumns } = await parseCandidatureMouvementXlsx(buffer);
+    expect(hasVoeuxColumns).toBe(true);
+    expect(records[0].voeux).toEqual([{ rang: 1, codeUai: "0060001A", numeroPoste: "3" }]);
+  });
+
+  it("skips an empty vœu cell silently, and warns on a malformed one without dropping the row", async () => {
+    const buffer = await buildXlsx([
+      ["Nom", "Prenom", "Code priorite", "Voeu 1", "Voeu 2"],
+      ["DUPONT", "Test", "B2", "", "sans-separateur"],
+    ]);
+    const { records, warnings } = await parseCandidatureMouvementXlsx(buffer);
+    expect(records).toHaveLength(1);
+    expect(records[0].voeux).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].reason).toContain("Vœu 2 mal formé");
+  });
+
+  it("reports no vœux columns and always returns an empty voeux array for a candidatures-only file", async () => {
+    const buffer = await buildXlsx([
+      ["Nom", "Prenom", "Code priorite"],
+      ["DUPONT", "Test", "B2"],
+    ]);
+    const { records, hasVoeuxColumns } = await parseCandidatureMouvementXlsx(buffer);
+    expect(hasVoeuxColumns).toBe(false);
+    expect(records[0].voeux).toEqual([]);
   });
 
   it("defaults quotité de référence to null (à déduire de la discipline) when the column is absent", async () => {

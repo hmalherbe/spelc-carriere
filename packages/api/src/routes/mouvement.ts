@@ -243,10 +243,16 @@ mouvementRouter.post(
     const check = await requireMouvementCampagne(campagneId);
     if (!("campagne" in check)) return res.status(check.status).json({ error: check.error });
 
-    const { records, warnings } = await parseCandidatureMouvementXlsx(req.file.buffer);
+    const { records, warnings, hasVoeuxColumns } = await parseCandidatureMouvementXlsx(req.file.buffer);
     if (records.length === 0) {
       return res.status(422).json({ error: "Aucune candidature reconnue dans ce fichier.", warnings });
     }
+
+    // Seulement si le fichier a des colonnes "Vœu N" (voir hasVoeuxColumns's doc comment) : un
+    // fichier "candidatures seulement" ne doit jamais effacer les vœux déjà saisis par ailleurs.
+    const postes = hasVoeuxColumns
+      ? await prisma.poste.findMany({ where: { campagneId }, select: { id: true, etablissementId: true, numeroPoste: true } })
+      : [];
 
     const existantes = await prisma.candidatureMouvement.findMany({ where: { campagneId }, select: { id: true, nomUsage: true, prenom: true } });
     let imported = 0;
@@ -270,13 +276,37 @@ mouvementRouter.post(
         estEnseignantPublic: record.estEnseignantPublic,
         email: record.email,
       };
+      let candidatureId: string;
       if (existante) {
+        candidatureId = existante.id;
         await prisma.candidatureMouvement.update({ where: { id: existante.id }, data });
       } else {
         const teacherId = await resolveOrCreateTeacherForCandidature(record.nomUsage, record.prenom);
         const created = await prisma.candidatureMouvement.create({ data: { campagneId, teacherId, ...data } });
+        candidatureId = created.id;
         existantes.push({ id: created.id, nomUsage: created.nomUsage, prenom: created.prenom });
       }
+
+      if (hasVoeuxColumns) {
+        const voeuxResolus: { posteId: string; rang: number }[] = [];
+        for (const v of record.voeux) {
+          const poste = postes.find((p) => p.etablissementId === v.codeUai && p.numeroPoste === v.numeroPoste);
+          if (!poste) {
+            warnings.push({ rowNumber: record.rowNumber, reason: `Vœu ${v.rang} : poste introuvable dans cette campagne (${v.codeUai} — poste ${v.numeroPoste})` });
+            continue;
+          }
+          voeuxResolus.push({ posteId: poste.id, rang: v.rang });
+        }
+        voeuxResolus.sort((a, b) => a.rang - b.rang);
+        await prisma.$transaction([
+          prisma.voeuMouvement.deleteMany({ where: { candidatureId } }),
+          prisma.voeuMouvement.createMany({
+            data: voeuxResolus.slice(0, 20).map((v, i) => ({ candidatureId, posteId: v.posteId, rang: i + 1 })),
+            skipDuplicates: true,
+          }),
+        ]);
+      }
+
       imported++;
     }
 

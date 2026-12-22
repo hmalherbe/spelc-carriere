@@ -187,10 +187,13 @@ export function MouvementCandidaturesPage() {
 
       {campagneId && (
         <section className="card">
-          <h2>Import des candidatures (Excel)</h2>
+          <h2>Import des candidatures — et vœux (Excel)</h2>
           <p className="hint">
             Une ligne par candidat (nom, prénom, code de priorité, ancienneté, discipline, quotité de référence, e-mail) — un
-            candidat déjà présent (même nom et prénom) est mis à jour, jamais dupliqué.
+            candidat déjà présent (même nom et prénom) est mis à jour, jamais dupliqué. Pour inclure directement ses vœux dans
+            ce même fichier, ajoutez des colonnes "Vœu 1" à "Vœu 20" (une par rang), chaque cellule au format
+            "Code UAI/Numéro de poste" (ex. "0060001A/3", poste déjà importé — voir l'onglet Postes) ; sinon utilisez l'import
+            "Vœux" séparé ci-dessous (format long, une ligne par vœu).
           </p>
           <form className="inline-form" onSubmit={submitImportCandidatures}>
             <label>
@@ -213,10 +216,11 @@ export function MouvementCandidaturesPage() {
 
       {campagneId && (
         <section className="card">
-          <h2>Import des vœux (Excel)</h2>
+          <h2>Import des vœux — format long (Excel)</h2>
           <p className="hint">
-            Une ligne par vœu (nom, prénom, rang, code UAI, numéro de poste) — le candidat et le poste doivent déjà exister
-            (import ci-dessus / onglet Postes). Remplace entièrement la liste de vœux de chaque candidat présent dans le fichier.
+            Alternative à l'ajout de colonnes "Vœu N" ci-dessus : une ligne par vœu (nom, prénom, rang, code UAI, numéro de
+            poste) — le candidat et le poste doivent déjà exister. Remplace entièrement la liste de vœux de chaque candidat
+            présent dans le fichier.
           </p>
           <form className="inline-form" onSubmit={submitImportVoeux}>
             <label>
