@@ -4,9 +4,10 @@ import { api, type CandidatureMouvement, type CodePriorite, type Poste } from ".
 import { useCampagneSelection } from "../CampagneContext.js";
 import { formatPrenom } from "../format.js";
 
-/** Candidatures au mouvement et leurs vœux ordonnés (1 à 20) — saisie manuelle (le format exact des
- * exports de candidatures de l'application académique n'est pas confirmé, contrairement à celui du
- * recensement des postes — voir packages/import/src/posteRecensementXlsxParser.ts). */
+/** Candidatures au mouvement et leurs vœux ordonnés (1 à 20) — saisie manuelle, ou import Excel (voir
+ * packages/import/src/candidatureMouvementXlsxParser.ts et voeuMouvementXlsxParser.ts). Aucun format
+ * d'export de l'application académique confirmé, contrairement au recensement des postes (voir
+ * posteRecensementXlsxParser.ts) : colonnes tolérées par alias comme le reste de ce module. */
 export function MouvementCandidaturesPage() {
   const { candidates: campagnes, campagneId } = useCampagneSelection(["MOUVEMENT"]);
 
@@ -17,6 +18,14 @@ export function MouvementCandidaturesPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [voeuxDraft, setVoeuxDraft] = useState<string[]>([]);
   const [addingVoeuPosteId, setAddingVoeuPosteId] = useState("");
+
+  const [candidaturesFile, setCandidaturesFile] = useState<File | null>(null);
+  const [importingCandidatures, setImportingCandidatures] = useState(false);
+  const [candidaturesImportResult, setCandidaturesImportResult] = useState<{ imported: number; warnings: { rowNumber: number; reason: string }[] } | null>(null);
+
+  const [voeuxFile, setVoeuxFile] = useState<File | null>(null);
+  const [importingVoeux, setImportingVoeux] = useState(false);
+  const [voeuxImportResult, setVoeuxImportResult] = useState<{ imported: number; warnings: { rowNumber: number; reason: string }[] } | null>(null);
 
   const [showAdd, setShowAdd] = useState(false);
   const [draft, setDraft] = useState({
@@ -50,6 +59,40 @@ export function MouvementCandidaturesPage() {
   }
 
   useEffect(load, [campagneId]);
+
+  async function submitImportCandidatures(e: React.FormEvent) {
+    e.preventDefault();
+    if (!campagneId || !candidaturesFile) return;
+    setImportingCandidatures(true);
+    setError(null);
+    try {
+      const result = await api.importMouvementCandidatures(campagneId, candidaturesFile);
+      setCandidaturesImportResult(result);
+      setCandidaturesFile(null);
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setImportingCandidatures(false);
+    }
+  }
+
+  async function submitImportVoeux(e: React.FormEvent) {
+    e.preventDefault();
+    if (!campagneId || !voeuxFile) return;
+    setImportingVoeux(true);
+    setError(null);
+    try {
+      const result = await api.importMouvementVoeux(campagneId, voeuxFile);
+      setVoeuxImportResult(result);
+      setVoeuxFile(null);
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setImportingVoeux(false);
+    }
+  }
 
   const posteById = useMemo(() => new Map(postes.map((p) => [p.id, p])), [postes]);
   const expandedCandidature = candidatures.find((c) => c.id === expandedId) ?? null;
@@ -141,6 +184,58 @@ export function MouvementCandidaturesPage() {
         {campagnes.length === 0 && <p className="hint">Aucune campagne de mouvement pour l'année scolaire sélectionnée.</p>}
         {error && <p className="error-text">{error}</p>}
       </section>
+
+      {campagneId && (
+        <section className="card">
+          <h2>Import des candidatures (Excel)</h2>
+          <p className="hint">
+            Une ligne par candidat (nom, prénom, code de priorité, ancienneté, discipline, quotité de référence, e-mail) — un
+            candidat déjà présent (même nom et prénom) est mis à jour, jamais dupliqué.
+          </p>
+          <form className="inline-form" onSubmit={submitImportCandidatures}>
+            <label>
+              Fichier
+              <input type="file" accept=".xlsx" onChange={(e) => setCandidaturesFile(e.target.files?.[0] ?? null)} />
+            </label>
+            <button type="submit" disabled={!candidaturesFile || importingCandidatures}>
+              {importingCandidatures ? "Import en cours..." : "Importer"}
+            </button>
+          </form>
+          {candidaturesImportResult && (
+            <p className="hint">
+              {candidaturesImportResult.imported} candidat(s) importé(s).
+              {candidaturesImportResult.warnings.length > 0 &&
+                ` ${candidaturesImportResult.warnings.length} ligne(s) ignorée(s) : ${candidaturesImportResult.warnings.map((w) => `L${w.rowNumber} (${w.reason})`).join(", ")}`}
+            </p>
+          )}
+        </section>
+      )}
+
+      {campagneId && (
+        <section className="card">
+          <h2>Import des vœux (Excel)</h2>
+          <p className="hint">
+            Une ligne par vœu (nom, prénom, rang, code UAI, numéro de poste) — le candidat et le poste doivent déjà exister
+            (import ci-dessus / onglet Postes). Remplace entièrement la liste de vœux de chaque candidat présent dans le fichier.
+          </p>
+          <form className="inline-form" onSubmit={submitImportVoeux}>
+            <label>
+              Fichier
+              <input type="file" accept=".xlsx" onChange={(e) => setVoeuxFile(e.target.files?.[0] ?? null)} />
+            </label>
+            <button type="submit" disabled={!voeuxFile || importingVoeux}>
+              {importingVoeux ? "Import en cours..." : "Importer"}
+            </button>
+          </form>
+          {voeuxImportResult && (
+            <p className="hint">
+              {voeuxImportResult.imported} candidat(s) dont les vœux ont été importés.
+              {voeuxImportResult.warnings.length > 0 &&
+                ` ${voeuxImportResult.warnings.length} ligne(s) ignorée(s) : ${voeuxImportResult.warnings.map((w) => `L${w.rowNumber} (${w.reason})`).join(", ")}`}
+            </p>
+          )}
+        </section>
+      )}
 
       {campagneId && (
         <section className="card">

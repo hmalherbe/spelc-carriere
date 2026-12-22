@@ -4,9 +4,10 @@ import { useCampagneSelection } from "../CampagneContext.js";
 import { formatPrenom } from "../format.js";
 
 /** Avis et classement des chefs d'établissement, par poste — un (poste, candidat) par ligne, pour
- * chaque poste ayant au moins un candidat (dérivé des vœux). Saisie manuelle : le fichier Excel que
- * les circulaires décrivent est généré par l'autorité académique à partir des candidatures réelles
- * de l'année, pas un format statique qu'on puisse parser sans exemple réel. */
+ * chaque poste ayant au moins un candidat (dérivé des vœux). Saisie manuelle, ou import Excel (voir
+ * packages/import/src/avisChefEtablissementXlsxParser.ts) : le fichier réel que les circulaires
+ * décrivent est généré par l'autorité académique à partir des candidatures de l'année, pas un format
+ * statique confirmé — colonnes tolérées par alias comme le reste de ce module. */
 export function MouvementAvisPage() {
   const { candidates: campagnes, campagneId } = useCampagneSelection(["MOUVEMENT"]);
 
@@ -16,6 +17,10 @@ export function MouvementAvisPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
+
+  const [file, setFile] = useState<File | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<{ imported: number; warnings: { rowNumber: number; reason: string }[] } | null>(null);
 
   function load() {
     if (!campagneId) {
@@ -36,6 +41,23 @@ export function MouvementAvisPage() {
   }
 
   useEffect(load, [campagneId]);
+
+  async function submitImport(e: React.FormEvent) {
+    e.preventDefault();
+    if (!campagneId || !file) return;
+    setImporting(true);
+    setError(null);
+    try {
+      const result = await api.importMouvementAvis(campagneId, file);
+      setImportResult(result);
+      setFile(null);
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setImporting(false);
+    }
+  }
 
   // Un (poste, candidature) par ligne, dérivé des vœux — c'est la liste que le chef d'établissement
   // classe réellement (voir circulaires, étape "Recueil des avis et du classement").
@@ -75,6 +97,31 @@ export function MouvementAvisPage() {
         </p>
         {error && <p className="error-text">{error}</p>}
       </section>
+
+      {campagneId && (
+        <section className="card">
+          <h2>Import des avis (Excel)</h2>
+          <p className="hint">
+            Une ligne par (poste, candidat) — code UAI, numéro de poste, nom, prénom, classement, avis, motif de refus. Le poste et
+            le candidat doivent déjà exister. Une ligne déjà saisie à la main et réimportée est simplement mise à jour.
+          </p>
+          <form className="inline-form" onSubmit={submitImport}>
+            <label>
+              Fichier
+              <input type="file" accept=".xlsx" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            </label>
+            <button type="submit" disabled={!file || importing}>
+              {importing ? "Import en cours..." : "Importer"}
+            </button>
+          </form>
+          {importResult && (
+            <p className="hint">
+              {importResult.imported} avis importé(s).
+              {importResult.warnings.length > 0 && ` ${importResult.warnings.length} ligne(s) ignorée(s) : ${importResult.warnings.map((w) => `L${w.rowNumber} (${w.reason})`).join(", ")}`}
+            </p>
+          )}
+        </section>
+      )}
 
       {campagneId && (
         <section className="card">

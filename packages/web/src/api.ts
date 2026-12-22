@@ -975,6 +975,18 @@ export const api = {
     request<Etablissement>(`/mouvement/etablissements/${codeUai}`, { method: "PATCH", body: JSON.stringify(data) }),
 
   mouvementCandidatures: (campagneId: string) => request<CandidatureMouvement[]>(`/mouvement/candidatures?campagneId=${campagneId}`),
+  importMouvementCandidatures: (campagneId: string, file: File) => {
+    const form = new FormData();
+    form.append("campagneId", campagneId);
+    form.append("file", file);
+    return upload<{ imported: number; warnings: { rowNumber: number; reason: string }[] }>("/mouvement/candidatures/import", form);
+  },
+  importMouvementVoeux: (campagneId: string, file: File) => {
+    const form = new FormData();
+    form.append("campagneId", campagneId);
+    form.append("file", file);
+    return upload<{ imported: number; warnings: { rowNumber: number; reason: string }[] }>("/mouvement/candidatures/voeux-import", form);
+  },
   createMouvementCandidature: (
     campagneId: string,
     data: {
@@ -1011,6 +1023,12 @@ export const api = {
   mouvementAvis: (campagneId: string) => request<AvisChefEtablissement[]>(`/mouvement/avis?campagneId=${campagneId}`),
   setMouvementAvis: (data: { posteId: string; candidatureId: string; classement?: number | null; avis?: "FAVORABLE" | "DEFAVORABLE" | null; motifRefus?: string | null }) =>
     request<AvisChefEtablissement>("/mouvement/avis", { method: "PUT", body: JSON.stringify(data) }),
+  importMouvementAvis: (campagneId: string, file: File) => {
+    const form = new FormData();
+    form.append("campagneId", campagneId);
+    form.append("file", file);
+    return upload<{ imported: number; warnings: { rowNumber: number; reason: string }[] }>("/mouvement/avis/import", form);
+  },
 
   computeMouvementPlacement: (campagneId: string) =>
     request<{ placed: number; postesNonPourvus: number }>(`/mouvement/placement/compute?campagneId=${campagneId}`, { method: "POST" }),

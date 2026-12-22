@@ -4,8 +4,14 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { requireAuth, requireRole } from "../auth/middleware.js";
 import { asyncHandler } from "../asyncHandler.js";
-import { parsePosteRecensementXlsx, normalizeName } from "@spelc/import";
-import { computeMouvementPlacement, CODE_PRIORITE_ORDER, type CodePriorite } from "@spelc/domain";
+import {
+  parsePosteRecensementXlsx,
+  parseCandidatureMouvementXlsx,
+  parseVoeuMouvementXlsx,
+  parseAvisChefEtablissementXlsx,
+  normalizeName,
+} from "@spelc/import";
+import { computeMouvementPlacement, inferQuotiteReferenceHeures, CODE_PRIORITE_ORDER, type CodePriorite } from "@spelc/domain";
 
 export const mouvementRouter = Router();
 mouvementRouter.use(requireAuth);
@@ -219,10 +225,64 @@ mouvementRouter.patch(
 );
 
 // ---------------------------------------------------------------------------
-// Candidatures & vœux — saisie manuelle (le fichier d'export des candidatures/vœux de
-// l'application académique "Colibris"/"Mouvement" n'étant pas un format connu/confirmé, à la
-// différence de l'annexe "Recensement" des postes — voir le plan de ce module).
+// Candidatures & vœux — saisie manuelle ou import Excel (voir
+// packages/import/src/candidatureMouvementXlsxParser.ts et voeuMouvementXlsxParser.ts ; aucun format
+// d'export de l'application académique "Colibris"/"Mouvement" n'étant confirmé, à la différence de
+// l'annexe "Recensement" des postes, colonnes tolérées par alias comme le reste de ce module).
 // ---------------------------------------------------------------------------
+
+mouvementRouter.post(
+  "/candidatures/import",
+  requireRole("ADMIN", "GESTIONNAIRE"),
+  upload.single("file"),
+  asyncHandler(async (req, res) => {
+    const { campagneId } = req.body as { campagneId?: string };
+    if (!campagneId) return res.status(400).json({ error: "campagneId requis" });
+    if (!req.file) return res.status(400).json({ error: "Fichier requis (champ 'file'), au format Excel (.xlsx)" });
+
+    const check = await requireMouvementCampagne(campagneId);
+    if (!("campagne" in check)) return res.status(check.status).json({ error: check.error });
+
+    const { records, warnings } = await parseCandidatureMouvementXlsx(req.file.buffer);
+    if (records.length === 0) {
+      return res.status(422).json({ error: "Aucune candidature reconnue dans ce fichier.", warnings });
+    }
+
+    const existantes = await prisma.candidatureMouvement.findMany({ where: { campagneId }, select: { id: true, nomUsage: true, prenom: true } });
+    let imported = 0;
+    for (const record of records) {
+      const nomNorm = normalizeName(record.nomUsage);
+      const prenomNorm = normalizeName(record.prenom);
+      const existante = existantes.find((c) => normalizeName(c.nomUsage) === nomNorm && normalizeName(c.prenom) === prenomNorm);
+      // Déduite de la discipline quand la colonne "Quotité de référence" est absente ou vide du
+      // fichier (voir inferQuotiteReferenceHeures, @spelc/domain) — aucune colonne "corps" dans ce
+      // format d'import, donc jamais 15h agrégé par déduction ici : à corriger à la main si besoin
+      // (toujours éditable, voir CandidatureMouvement.quotiteReferenceHeures's doc comment).
+      const quotiteReferenceHeures = record.quotiteReferenceHeures ?? inferQuotiteReferenceHeures(record.disciplineLibelle, null);
+      const data = {
+        nomUsage: record.nomUsage,
+        prenom: record.prenom,
+        codePriorite: record.codePriorite,
+        ancienneteJours: record.ancienneteJours,
+        disciplineCode: record.disciplineCode,
+        disciplineLibelle: record.disciplineLibelle,
+        quotiteReferenceHeures,
+        estEnseignantPublic: record.estEnseignantPublic,
+        email: record.email,
+      };
+      if (existante) {
+        await prisma.candidatureMouvement.update({ where: { id: existante.id }, data });
+      } else {
+        const teacherId = await resolveOrCreateTeacherForCandidature(record.nomUsage, record.prenom);
+        const created = await prisma.candidatureMouvement.create({ data: { campagneId, teacherId, ...data } });
+        existantes.push({ id: created.id, nomUsage: created.nomUsage, prenom: created.prenom });
+      }
+      imported++;
+    }
+
+    res.status(201).json({ imported, warnings });
+  }),
+);
 
 mouvementRouter.get(
   "/candidatures",
@@ -340,8 +400,69 @@ mouvementRouter.put(
   }),
 );
 
+/** Import Excel des vœux — format "long" (une ligne par vœu, voir voeuMouvementXlsxParser.ts), le
+ * candidat (nom + prénom) et le poste (code UAI + numéro de poste) devant déjà exister dans la
+ * campagne. REMPLACE entièrement la liste de vœux de chaque candidat présent dans le fichier (même
+ * principe que PUT /candidatures/:id/voeux) — rang final = position après tri par le rang du fichier
+ * (ou l'ordre des lignes si absent), pour ne jamais heurter la contrainte d'unicité du rang en cas de
+ * doublon/trou dans le fichier source. */
+mouvementRouter.post(
+  "/candidatures/voeux-import",
+  requireRole("ADMIN", "GESTIONNAIRE"),
+  upload.single("file"),
+  asyncHandler(async (req, res) => {
+    const { campagneId } = req.body as { campagneId?: string };
+    if (!campagneId) return res.status(400).json({ error: "campagneId requis" });
+    if (!req.file) return res.status(400).json({ error: "Fichier requis (champ 'file'), au format Excel (.xlsx)" });
+
+    const check = await requireMouvementCampagne(campagneId);
+    if (!("campagne" in check)) return res.status(check.status).json({ error: check.error });
+
+    const { records, warnings } = await parseVoeuMouvementXlsx(req.file.buffer);
+    if (records.length === 0) {
+      return res.status(422).json({ error: "Aucun vœu reconnu dans ce fichier.", warnings });
+    }
+
+    const candidatures = await prisma.candidatureMouvement.findMany({ where: { campagneId }, select: { id: true, nomUsage: true, prenom: true } });
+    const postes = await prisma.poste.findMany({ where: { campagneId }, select: { id: true, etablissementId: true, numeroPoste: true } });
+
+    const posteIdParCandidature = new Map<string, { posteId: string; rang: number }[]>();
+    for (const record of records) {
+      const nomNorm = normalizeName(record.nomUsage);
+      const prenomNorm = normalizeName(record.prenom);
+      const candidature = candidatures.find((c) => normalizeName(c.nomUsage) === nomNorm && normalizeName(c.prenom) === prenomNorm);
+      if (!candidature) {
+        warnings.push({ rowNumber: record.rowNumber, reason: `Candidat introuvable dans cette campagne : ${record.nomUsage} ${record.prenom}` });
+        continue;
+      }
+      const poste = postes.find((p) => p.etablissementId === record.codeUai && p.numeroPoste === record.numeroPoste);
+      if (!poste) {
+        warnings.push({ rowNumber: record.rowNumber, reason: `Poste introuvable dans cette campagne : ${record.codeUai} — poste ${record.numeroPoste}` });
+        continue;
+      }
+      const liste = posteIdParCandidature.get(candidature.id) ?? [];
+      liste.push({ posteId: poste.id, rang: record.rang });
+      posteIdParCandidature.set(candidature.id, liste);
+    }
+
+    for (const [candidatureId, voeuxCandidat] of posteIdParCandidature) {
+      voeuxCandidat.sort((a, b) => a.rang - b.rang);
+      await prisma.$transaction([
+        prisma.voeuMouvement.deleteMany({ where: { candidatureId } }),
+        prisma.voeuMouvement.createMany({
+          data: voeuxCandidat.slice(0, 20).map((v, i) => ({ candidatureId, posteId: v.posteId, rang: i + 1 })),
+          skipDuplicates: true,
+        }),
+      ]);
+    }
+
+    res.status(201).json({ imported: posteIdParCandidature.size, warnings });
+  }),
+);
+
 // ---------------------------------------------------------------------------
-// Avis et classement des chefs d'établissement — un avis par (poste, candidature).
+// Avis et classement des chefs d'établissement — un avis par (poste, candidature). Saisie manuelle
+// ou import Excel (voir packages/import/src/avisChefEtablissementXlsxParser.ts).
 // ---------------------------------------------------------------------------
 
 mouvementRouter.get(
@@ -380,6 +501,56 @@ mouvementRouter.put(
       create: { posteId, candidatureId, ...rest },
     });
     res.json(avis);
+  }),
+);
+
+/** Import Excel des avis/classement des chefs d'établissement (voir
+ * avisChefEtablissementXlsxParser.ts) — une ligne par (poste, candidat), le poste et le candidat
+ * devant déjà exister dans la campagne. Upsert, comme PUT /avis : une ligne déjà saisie à la main et
+ * réimportée est simplement mise à jour. */
+mouvementRouter.post(
+  "/avis/import",
+  requireRole("ADMIN", "GESTIONNAIRE"),
+  upload.single("file"),
+  asyncHandler(async (req, res) => {
+    const { campagneId } = req.body as { campagneId?: string };
+    if (!campagneId) return res.status(400).json({ error: "campagneId requis" });
+    if (!req.file) return res.status(400).json({ error: "Fichier requis (champ 'file'), au format Excel (.xlsx)" });
+
+    const check = await requireMouvementCampagne(campagneId);
+    if (!("campagne" in check)) return res.status(check.status).json({ error: check.error });
+
+    const { records, warnings } = await parseAvisChefEtablissementXlsx(req.file.buffer);
+    if (records.length === 0) {
+      return res.status(422).json({ error: "Aucun avis reconnu dans ce fichier.", warnings });
+    }
+
+    const candidatures = await prisma.candidatureMouvement.findMany({ where: { campagneId }, select: { id: true, nomUsage: true, prenom: true } });
+    const postes = await prisma.poste.findMany({ where: { campagneId }, select: { id: true, etablissementId: true, numeroPoste: true } });
+
+    let imported = 0;
+    for (const record of records) {
+      const poste = postes.find((p) => p.etablissementId === record.codeUai && p.numeroPoste === record.numeroPoste);
+      if (!poste) {
+        warnings.push({ rowNumber: record.rowNumber, reason: `Poste introuvable dans cette campagne : ${record.codeUai} — poste ${record.numeroPoste}` });
+        continue;
+      }
+      const nomNorm = normalizeName(record.nomUsage);
+      const prenomNorm = normalizeName(record.prenom);
+      const candidature = candidatures.find((c) => normalizeName(c.nomUsage) === nomNorm && normalizeName(c.prenom) === prenomNorm);
+      if (!candidature) {
+        warnings.push({ rowNumber: record.rowNumber, reason: `Candidat introuvable dans cette campagne : ${record.nomUsage} ${record.prenom}` });
+        continue;
+      }
+      await prisma.avisChefEtablissement.upsert({
+        where: { posteId_candidatureId: { posteId: poste.id, candidatureId: candidature.id } },
+        update: { classement: record.classement, avis: record.avis, motifRefus: record.motifRefus },
+        create: { posteId: poste.id, candidatureId: candidature.id, classement: record.classement, avis: record.avis, motifRefus: record.motifRefus },
+      });
+      imported++;
+    }
+
+    res.status(201).json({ imported, warnings });
   }),
 );
 

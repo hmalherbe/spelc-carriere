@@ -7,3 +7,6 @@ export * from "./matching.js";
 export * from "./pdfText.js";
 export * from "./civiliteFromPrenom.js";
 export * from "./posteRecensementXlsxParser.js";
+export * from "./candidatureMouvementXlsxParser.js";
+export * from "./voeuMouvementXlsxParser.js";
+export * from "./avisChefEtablissementXlsxParser.js";
