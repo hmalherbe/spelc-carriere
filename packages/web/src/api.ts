@@ -184,6 +184,7 @@ export interface CandidatureMouvement {
   disciplineCode: string | null;
   disciplineLibelle: string | null;
   quotiteReferenceHeures: number;
+  grade: string | null;
   estEnseignantPublic: boolean;
   email: string | null;
   voeux: VoeuMouvement[];
@@ -950,6 +951,14 @@ export const api = {
     form.append("campagneId", campagneId);
     form.append("file", file);
     return upload<{ imported: number; warnings: { rowNumber: number; reason: string }[] }>("/mouvement/postes/import", form);
+  },
+  /** Import du fichier officiel du mouvement (académie de Nice, onglet "Fichier pour CCMA") —
+   * postes, candidatures et vœux en une seule fois. */
+  importMouvementFichierCcma: (campagneId: string, file: File) => {
+    const form = new FormData();
+    form.append("campagneId", campagneId);
+    form.append("file", file);
+    return upload<{ postesImportes: number; candidatsImportes: number; warnings: { rowNumber: number; reason: string }[] }>("/mouvement/import-ccma", form);
   },
   createMouvementPoste: (
     campagneId: string,

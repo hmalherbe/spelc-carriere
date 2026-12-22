@@ -907,6 +907,14 @@ model CandidatureMouvement {
   // PLUSIEURS postes dont la somme des quotiteHeures ne dépasse jamais cette valeur (service
   // partagé) — toujours éditable à la main, l'inférence automatique n'étant qu'une suggestion.
   quotiteReferenceHeures Int
+  // Grade/corps réel du candidat, texte libre tel que fourni par l'académie (ex. "CERTIF. CN",
+  // "P. EPS CN", "AGREGE", "PLP CN", "M.D.", "BOE" — confirmé par l'union, 2026-12-22, import du
+  // fichier officiel du mouvement) — ne participe à aucun calcul, sert seulement d'indice pour
+  // vérifier/corriger la quotité de référence déduite automatiquement (voir
+  // inferQuotiteReferenceHeures, @spelc/domain, qui ne connaît que agrégé/certifié/EPS/documentaliste
+  // : un grade atypique comme "BOE" ou "M.D." retombe sur 18h par défaut, à corriger à la main avec
+  // ce champ sous les yeux). Null pour une candidature saisie manuellement ou importée sans ce champ.
+  grade               String?
   estEnseignantPublic Boolean      @default(false) // fiche de candidature spécifique (annexe 5/7), avis du recteur d'origine requis
   // Saisie manuelle (aucun rapprochement adhérent/académique pour ce module, contrairement à
   // l'échelon et HC/EXC — voir le plan de ce module) — éditable depuis l'écran Mailing, mêmes

@@ -325,6 +325,7 @@ export function MouvementCandidaturesPage() {
                   <th>Priorité</th>
                   <th>Ancienneté (j)</th>
                   <th>Quotité réf. (h)</th>
+                  <th>Grade</th>
                   <th>E-mail</th>
                   <th>Vœux</th>
                   <th></th>
@@ -339,6 +340,7 @@ export function MouvementCandidaturesPage() {
                     <td>{c.codePriorite}</td>
                     <td>{c.ancienneteJours}</td>
                     <td>{c.quotiteReferenceHeures}</td>
+                    <td>{c.grade ?? "—"}</td>
                     <td>{c.email ?? <span className="hint">Aucune — voir l'onglet Mailing</span>}</td>
                     <td>
                       {c.voeux.length} vœu(x){" "}

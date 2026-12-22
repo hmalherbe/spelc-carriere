@@ -9,6 +9,8 @@ import {
   parseCandidatureMouvementXlsx,
   parseVoeuMouvementXlsx,
   parseAvisChefEtablissementXlsx,
+  parseFichierCcmaXlsx,
+  inferCorpsFromGradeLabel,
   normalizeName,
 } from "@spelc/import";
 import { computeMouvementPlacement, inferQuotiteReferenceHeures, CODE_PRIORITE_ORDER, type CodePriorite } from "@spelc/domain";
@@ -186,6 +188,160 @@ mouvementRouter.delete(
   asyncHandler(async (req, res) => {
     await prisma.poste.delete({ where: { id: req.params.id } });
     res.status(204).end();
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Import du fichier officiel du mouvement (académie de Nice, onglet "Fichier pour CCMA") — postes,
+// candidatures ET vœux en une seule fois, voir packages/import/src/fichierCcmaXlsxParser.ts pour le
+// détail du format réel (confirmé par l'union, 2026-12-22, fichier fourni).
+// ---------------------------------------------------------------------------
+
+mouvementRouter.post(
+  "/import-ccma",
+  requireRole("ADMIN", "GESTIONNAIRE"),
+  upload.single("file"),
+  asyncHandler(async (req, res) => {
+    const { campagneId } = req.body as { campagneId?: string };
+    if (!campagneId) return res.status(400).json({ error: "campagneId requis" });
+    if (!req.file) return res.status(400).json({ error: "Fichier requis (champ 'file'), au format Excel (.xlsm/.xlsx)" });
+
+    const check = await requireMouvementCampagne(campagneId);
+    if (!("campagne" in check)) return res.status(check.status).json({ error: check.error });
+
+    const { records, warnings } = await parseFichierCcmaXlsx(req.file.buffer);
+    if (records.length === 0) {
+      return res.status(422).json({ error: "Aucune ligne reconnue dans ce fichier (onglet \"Fichier pour CCMA\" attendu).", warnings });
+    }
+
+    // 1. Établissements + postes — un seul upsert par poste distinct, même s'il apparaît sur
+    // plusieurs lignes (une par candidat l'ayant demandé).
+    const etablissementNomParCodeUai = new Map<string, string>();
+    const posteRecordParCle = new Map<string, (typeof records)[number]>();
+    for (const r of records) {
+      etablissementNomParCodeUai.set(r.codeUai, r.etablissementNom);
+      posteRecordParCle.set(`${r.codeUai}|${r.numeroPoste}`, r);
+    }
+    for (const [codeUai, nom] of etablissementNomParCodeUai) {
+      await prisma.etablissement.upsert({ where: { codeUai }, update: { nom }, create: { codeUai, nom } });
+    }
+    const posteIdParCle = new Map<string, string>();
+    for (const [cle, r] of posteRecordParCle) {
+      const poste = await prisma.poste.upsert({
+        where: { campagneId_etablissementId_numeroPoste: { campagneId, etablissementId: r.codeUai, numeroPoste: r.numeroPoste } },
+        update: { disciplineLibelle: r.disciplineLibelle, quotiteHeures: r.quotiteHeures, statut: r.statutPoste, motif: r.motifVacance },
+        create: {
+          campagneId,
+          etablissementId: r.codeUai,
+          numeroPoste: r.numeroPoste,
+          disciplineLibelle: r.disciplineLibelle,
+          quotiteHeures: r.quotiteHeures,
+          statut: r.statutPoste,
+          motif: r.motifVacance,
+        },
+      });
+      posteIdParCle.set(cle, poste.id);
+    }
+
+    // 2. Candidats + vœux — regroupés par l'identifiant interne du fichier (voir le doc comment de
+    // candidatIdFichier) plutôt que par nom seul, une homonymie réelle étant possible (confirmée sur
+    // le jeu de données fourni) ; signalée ci-dessous si elle se reproduit.
+    interface GroupeCandidat {
+      rowNumber: number;
+      nomUsage: string;
+      prenom: string;
+      grade: string | null;
+      ancienneteJours: number | null;
+      disciplineLibelle: string | null;
+      codePriorite: CodePriorite | null;
+      email: string | null;
+      voeux: { posteCle: string; rang: number }[];
+    }
+    const groupesParId = new Map<string, GroupeCandidat>();
+    for (const r of records) {
+      if (!r.candidat) continue;
+      const groupe = groupesParId.get(r.candidat.candidatIdFichier) ?? {
+        rowNumber: r.rowNumber,
+        nomUsage: r.candidat.nomUsage,
+        prenom: r.candidat.prenom,
+        grade: r.candidat.grade,
+        ancienneteJours: r.candidat.ancienneteJours,
+        disciplineLibelle: r.disciplineLibelle,
+        codePriorite: r.candidat.codePriorite,
+        email: r.candidat.email,
+        voeux: [],
+      };
+      groupe.voeux.push({ posteCle: `${r.codeUai}|${r.numeroPoste}`, rang: r.candidat.rang });
+      groupesParId.set(r.candidat.candidatIdFichier, groupe);
+    }
+
+    const idsParNomNormalise = new Map<string, Set<string>>();
+    for (const [id, g] of groupesParId) {
+      const cle = `${normalizeName(g.nomUsage)}|${normalizeName(g.prenom)}`;
+      const ids = idsParNomNormalise.get(cle) ?? new Set();
+      ids.add(id);
+      idsParNomNormalise.set(cle, ids);
+    }
+    for (const ids of idsParNomNormalise.values()) {
+      if (ids.size > 1) {
+        const premier = [...ids].map((id) => groupesParId.get(id)!)[0];
+        warnings.push({
+          rowNumber: premier.rowNumber,
+          reason: `Homonymie : ${ids.size} candidats distincts du fichier partagent le nom "${premier.nomUsage} ${premier.prenom}" — vérifiez qu'ils n'ont pas été fusionnés par erreur.`,
+        });
+      }
+    }
+
+    const existantes = await prisma.candidatureMouvement.findMany({ where: { campagneId }, select: { id: true, nomUsage: true, prenom: true } });
+    let candidatsImportes = 0;
+    for (const groupe of groupesParId.values()) {
+      if (!groupe.codePriorite) {
+        warnings.push({ rowNumber: groupe.rowNumber, reason: `${groupe.nomUsage} ${groupe.prenom} : Priorité Emploi absente ou non reconnue — candidature ignorée` });
+        continue;
+      }
+
+      const quotiteReferenceHeures = inferQuotiteReferenceHeures(groupe.disciplineLibelle, inferCorpsFromGradeLabel(groupe.grade));
+      const data = {
+        nomUsage: groupe.nomUsage,
+        prenom: groupe.prenom,
+        codePriorite: groupe.codePriorite,
+        ancienneteJours: groupe.ancienneteJours ?? 0,
+        disciplineCode: null,
+        disciplineLibelle: groupe.disciplineLibelle,
+        grade: groupe.grade,
+        quotiteReferenceHeures,
+        email: groupe.email,
+      };
+
+      const nomNorm = normalizeName(groupe.nomUsage);
+      const prenomNorm = normalizeName(groupe.prenom);
+      const existante = existantes.find((c) => normalizeName(c.nomUsage) === nomNorm && normalizeName(c.prenom) === prenomNorm);
+      let candidatureId: string;
+      if (existante) {
+        candidatureId = existante.id;
+        await prisma.candidatureMouvement.update({ where: { id: existante.id }, data });
+      } else {
+        const teacherId = await resolveOrCreateTeacherForCandidature(groupe.nomUsage, groupe.prenom);
+        const created = await prisma.candidatureMouvement.create({ data: { campagneId, teacherId, ...data } });
+        candidatureId = created.id;
+        existantes.push({ id: created.id, nomUsage: created.nomUsage, prenom: created.prenom });
+      }
+
+      const voeuxResolus = groupe.voeux
+        .map((v) => ({ posteId: posteIdParCle.get(v.posteCle), rang: v.rang }))
+        .filter((v): v is { posteId: string; rang: number } => !!v.posteId)
+        .sort((a, b) => a.rang - b.rang);
+      await prisma.$transaction([
+        prisma.voeuMouvement.deleteMany({ where: { candidatureId } }),
+        prisma.voeuMouvement.createMany({
+          data: voeuxResolus.slice(0, 20).map((v, i) => ({ candidatureId, posteId: v.posteId, rang: i + 1 })),
+          skipDuplicates: true,
+        }),
+      ]);
+      candidatsImportes++;
+    }
+
+    res.status(201).json({ postesImportes: posteIdParCle.size, candidatsImportes, warnings });
   }),
 );
 

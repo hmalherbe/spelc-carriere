@@ -10,3 +10,4 @@ export * from "./posteRecensementXlsxParser.js";
 export * from "./candidatureMouvementXlsxParser.js";
 export * from "./voeuMouvementXlsxParser.js";
 export * from "./avisChefEtablissementXlsxParser.js";
+export * from "./fichierCcmaXlsxParser.js";

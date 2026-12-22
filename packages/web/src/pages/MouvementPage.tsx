@@ -23,6 +23,10 @@ export function MouvementPage() {
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<{ imported: number; warnings: { rowNumber: number; reason: string }[] } | null>(null);
 
+  const [ccmaFile, setCcmaFile] = useState<File | null>(null);
+  const [importingCcma, setImportingCcma] = useState(false);
+  const [ccmaImportResult, setCcmaImportResult] = useState<{ postesImportes: number; candidatsImportes: number; warnings: { rowNumber: number; reason: string }[] } | null>(null);
+
   const [showAdd, setShowAdd] = useState(false);
   const [draft, setDraft] = useState({
     etablissementCodeUai: "",
@@ -83,6 +87,23 @@ export function MouvementPage() {
     }
   }
 
+  async function submitImportCcma(e: React.FormEvent) {
+    e.preventDefault();
+    if (!campagneId || !ccmaFile) return;
+    setImportingCcma(true);
+    setError(null);
+    try {
+      const result = await api.importMouvementFichierCcma(campagneId, ccmaFile);
+      setCcmaImportResult(result);
+      setCcmaFile(null);
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setImportingCcma(false);
+    }
+  }
+
   async function submitAdd(e: React.FormEvent) {
     e.preventDefault();
     if (!campagneId) return;
@@ -128,6 +149,37 @@ export function MouvementPage() {
         )}
         {error && <p className="error-text">{error}</p>}
       </section>
+
+      {campagneId && (
+        <section className="card">
+          <h2>Import du fichier officiel du mouvement (académie — Excel/xlsm)</h2>
+          <p className="hint">
+            Le fichier traité pour la CCMA (onglet "Fichier pour CCMA") — postes, candidatures et vœux importés en une seule fois.
+            Un poste, un candidat ou ses vœux déjà présents sont mis à jour, jamais dupliqués. Un poste non vacant (NV) est ignoré.
+            La quotité de référence de chaque candidat est déduite automatiquement de sa discipline et de son grade (toujours
+            éditable ensuite dans l'onglet Candidatures).
+          </p>
+          <form className="inline-form" onSubmit={submitImportCcma}>
+            <label>
+              Fichier
+              <input type="file" accept=".xlsx,.xlsm" onChange={(e) => setCcmaFile(e.target.files?.[0] ?? null)} />
+            </label>
+            <button type="submit" disabled={!ccmaFile || importingCcma}>
+              {importingCcma ? "Import en cours..." : "Importer"}
+            </button>
+          </form>
+          {ccmaImportResult && (
+            <p className="hint">
+              {ccmaImportResult.postesImportes} poste(s) et {ccmaImportResult.candidatsImportes} candidat(s) importé(s).
+              {ccmaImportResult.warnings.length > 0 &&
+                ` ${ccmaImportResult.warnings.length} ligne(s)/candidat(s) signalé(s) : ${ccmaImportResult.warnings
+                  .slice(0, 20)
+                  .map((w) => `L${w.rowNumber} (${w.reason})`)
+                  .join(", ")}${ccmaImportResult.warnings.length > 20 ? "…" : ""}`}
+            </p>
+          )}
+        </section>
+      )}
 
       {campagneId && (
         <section className="card">
