@@ -187,10 +187,19 @@ export function MouvementMailingPage() {
       {pdfError && <p className="error-text">{pdfError}</p>}
       {textError && <p className="error-text">{textError}</p>}
       {sendResult && (
-        <p className="hint">
-          {sendResult.testMode && <strong>[Mode test] </strong>}
-          {sendResult.sent} envoyé(s), {sendResult.failed} échec(s).
-        </p>
+        <>
+          <p className="hint">
+            {sendResult.testMode && <strong>[Mode test] </strong>}
+            {sendResult.sent} envoyé(s), {sendResult.failed} échec(s).
+          </p>
+          {sendResult.results
+            .filter((r) => r.status === "FAILED")
+            .map((r) => (
+              <p key={r.candidatureId} className="error-text">
+                {r.nomUsage} {formatPrenom(r.prenom)} : {r.error ?? "Erreur inconnue"}
+              </p>
+            ))}
+        </>
       )}
 
       {loading ? (
