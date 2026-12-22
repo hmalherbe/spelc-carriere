@@ -16,6 +16,7 @@ import { loadLiveGrilles, loadCurrentValeurDuPoint } from "../liveGrilles.js";
 import { computeBaStatus } from "../baStatus.js";
 import { recomputeAndStorePromotionState, resolveDateProchainePromotion } from "../promotionState.js";
 import { deriveAncienneteAReporter } from "../ancienneteReportee.js";
+import { normalizeName } from "@spelc/import";
 
 export const teachersRouter = Router();
 
@@ -79,6 +80,17 @@ export async function computeTeacherList(campagneId?: string) {
   for (const r of reliquats) {
     if (!reliquatByCampagne.has(r.campagneId)) reliquatByCampagne.set(r.campagneId, new Set());
     reliquatByCampagne.get(r.campagneId)!.add(r.teacherId);
+  }
+
+  // Même règle de résolution d'adresse que le mailing (routes/mailing.ts's eligibleRecipients) :
+  // adhérent confirmé -> son adresse personnelle (jamais l'académique en repli) ; sinon -> l'export
+  // académique par nom/prénom. Exposée ici (TeacherListItem.email) pour l'export Excel "Enseignants
+  // promouvables" (confirmé par l'union, 2026-12-22) — jamais affichée sur le tableau de bord lui-même.
+  const academicEmails = await prisma.academicEmail.findMany();
+  const academicEmailByName = new Map<string, string>();
+  for (const a of academicEmails) {
+    const key = `${normalizeName(a.nom)}|${normalizeName(a.prenom)}`;
+    if (!academicEmailByName.has(key)) academicEmailByName.set(key, a.email);
   }
 
   const result = snapshots.map((snap) => {
@@ -156,6 +168,14 @@ export async function computeTeacherList(campagneId?: string) {
       }
     }
 
+    // Même statut "adhérent réel" que routes/mailing.ts (AUTO_CONFIRMED/CONFIRMED uniquement — un
+    // rapprochement encore PENDING_REVIEW ou REJECTED n'a pas d'adresse personnelle fiable à offrir).
+    const candidate = snap.teacher.matchCandidate;
+    const isAdherentReel = candidate != null && (candidate.status === "AUTO_CONFIRMED" || candidate.status === "CONFIRMED");
+    const email = isAdherentReel
+      ? candidate!.adherent.mailPersonnel
+      : (academicEmailByName.get(`${normalizeName(snap.nomUsage)}|${normalizeName(snap.prenom)}`) ?? null);
+
     return {
       teacherId: snap.teacherId,
       nom: snap.nomUsage,
@@ -173,6 +193,7 @@ export async function computeTeacherList(campagneId?: string) {
       ancienneteEchelon: snap.ancienneteEchelon,
       avisEvaluation: snap.avisEvaluation,
       computedState: computedStateAffiche,
+      email,
       matching: snap.teacher.matchCandidate
         ? {
             status: snap.teacher.matchCandidate.status,
@@ -282,6 +303,7 @@ teachersRouter.get("/export.xlsx", async (req, res) => {
     "Prochaine promotion",
     "Gain net",
     "Adhérent",
+    "E-mail",
     "Éligibilité BA",
   ];
   sheet.addRow(headers).font = { bold: true };
@@ -301,6 +323,7 @@ teachersRouter.get("/export.xlsx", async (req, res) => {
       formatDateFr(t.computedState?.dateProchainePromotion ?? null),
       t.computedState ? t.computedState.gainSalaireNet : "",
       matchingLabel(t),
+      t.email ?? "",
       baLabel(t),
     ]);
   }
