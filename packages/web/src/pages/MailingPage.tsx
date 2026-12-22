@@ -480,6 +480,13 @@ export function MailingPage() {
         </div>
       )}
 
+      {!loading && visibleRecipients.length > 0 && (
+        <p className="hint">
+          {visibleRecipients.length} destinataire(s) affiché(s), dont {visibleRecipients.length - missingEmail.length} avec une adresse e-mail
+          (à envoyer).
+        </p>
+      )}
+
       {loading ? (
         <p>Chargement...</p>
       ) : recipients.length === 0 ? (
