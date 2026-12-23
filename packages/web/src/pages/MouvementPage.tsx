@@ -142,7 +142,8 @@ export function MouvementPage() {
         <h2>Postes — recensement vacants (V) / susceptibles de l'être (SV)</h2>
         {candidates.length === 0 ? (
           <p className="hint">
-            Aucune campagne de mouvement pour l'année scolaire sélectionnée — créez-la depuis "Nouvelle année scolaire" dans l'en-tête.
+            Aucune campagne de mouvement pour l'année scolaire sélectionnée — recliquez sur "+ Année scolaire" dans
+            l'en-tête avec cette même année scolaire pour la créer (sans effet sur les campagnes déjà existantes).
           </p>
         ) : (
           <p className="hint">Campagne : {candidates.map((c) => labelForCampagneCandidate(c, 1)).join(" / ")}</p>
