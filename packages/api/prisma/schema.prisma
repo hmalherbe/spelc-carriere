@@ -476,6 +476,16 @@ model ComputedPromotionState {
   // so the AI assistant's read-only SQL access has a real, reliable field to query instead of
   // re-deriving the same priority-ordered rule (proConfirmee/reliquatPromu first) by hand in SQL.
   baStatus               String?
+  // Did this teacher actually ARRIVE at a new échelon this campagne, through any track (AN/CL/RE,
+  // or a completed/reliquat BA arrival) — mirrors baStatus.ts's computeBaStatus().arrivedThisEchelon
+  // exactly (always false for a BA candidate, confirmed or not: baStatus above answers BA-promotion
+  // questions, this one answers everything else). Same rationale as baStatus just above: without a
+  // real, always-current column for "promu" in the ordinary sense, the AI assistant had nothing to
+  // query for it either — real case (2026-12-23): "quel est le gain de salaire net moyen des
+  // enseignants promus cette campagne ?" silently answered 0, because the only "promu" concept
+  // described to it was baStatus (near-always NULL — true BA candidates are a small minority),
+  // never this one.
+  estPromuEchelon        Boolean  @default(false)
 
   @@unique([teacherId, campagneId])
 }

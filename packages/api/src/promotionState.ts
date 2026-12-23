@@ -114,7 +114,7 @@ export async function recomputeAndStorePromotionState(
     // Same computeBaStatus() the live teacher list (routes/teachers.ts) and stats aggregates
     // (routes/stats.ts) already use — stored here too so the AI assistant's read-only SQL access
     // has a real, always-current field to query (see the column's own doc comment in schema.prisma).
-    const { baStatus } = computeBaStatus({
+    const { baStatus, arrivedThisEchelon } = computeBaStatus({
       echelonActuel: input.echelonActuel,
       grade: input.grade,
       proTypePromotion: input.proTypePromotion,
@@ -139,6 +139,7 @@ export async function recomputeAndStorePromotionState(
       gainSalaireNet: promotion.gainSalaireNet,
       dateProchainePromotion,
       baStatus,
+      estPromuEchelon: arrivedThisEchelon,
     };
 
     await prisma.computedPromotionState.upsert({

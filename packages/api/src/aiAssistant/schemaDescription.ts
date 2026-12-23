@@ -71,6 +71,16 @@ Tables disponibles :
         "promouvable à la BA", pas comme "promu") — quelle que soit son ancienneté dans l'échelon.
     Pour "combien de promouvables/candidats à la BA cette campagne ?" : COUNT WHERE "baStatus" IS NOT
     NULL AND "campagneId" = ce_id. Pour "combien de promus à la BA ?" : ajoute AND "baStatus" = 'promu'.
+  - "estPromuEchelon" boolean : true si cet enseignant a RÉELLEMENT changé d'échelon cette campagne,
+    par n'importe quelle voie (ancienneté/AN, choix/CL, report/RE, ou une BA accordée) — false sinon,
+    y compris pour un candidat BA non encore confirmé. Concept TOTALEMENT DIFFÉRENT de "baStatus" :
+    "baStatus" ne concerne QUE la bonification d'ancienneté (une minorité de lignes, le reste étant
+    NULL) ; "estPromuEchelon" concerne TOUT enseignant promu, BA ou non. Pour toute question sur "les
+    enseignants promus" en général (ex. "combien de promus cette campagne ?", "gain de salaire net
+    moyen des promus", liste des promus...) SANS mention explicite de la BA : utilise TOUJOURS
+    "estPromuEchelon" = true, JAMAIS "baStatus" (qui répondrait presque toujours zéro lignes, une
+    erreur silencieuse déjà rencontrée en pratique). Réserve "baStatus" aux questions qui nomment
+    explicitement la BA/bonification d'ancienneté.
 
 "MailingLog" (historique des mails de notification envoyés)
   - "id" text, "campagneId" text, "teacherId" text, "adherentId" text, "email" text
