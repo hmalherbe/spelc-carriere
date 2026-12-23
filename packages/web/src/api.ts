@@ -936,8 +936,8 @@ export const api = {
   updateMatchingSettings: (minSuggestionThreshold: number) =>
     request<MatchingSettings>("/settings/matching", { method: "PUT", body: JSON.stringify({ minSuggestionThreshold }) }),
   aiAssistantSuggestions: () => request<{ questions: string[] }>("/ai-assistant/suggestions"),
-  askAiAssistant: (question: string) =>
-    request<AiAssistantAnswer>("/ai-assistant/ask", { method: "POST", body: JSON.stringify({ question }) }),
+  askAiAssistant: (question: string, campagneId?: string) =>
+    request<AiAssistantAnswer>("/ai-assistant/ask", { method: "POST", body: JSON.stringify({ question, campagneId }) }),
   saveReclassement: (cas: ReclassementCas, nom: string, prenom: string, parametres: unknown, resultat: unknown) =>
     request<ReclassementSauvegarde>("/reclassements", { method: "POST", body: JSON.stringify({ cas, nom, prenom, parametres, resultat }) }),
   /** Au plus un résultat par (cas, nom, prénom) — voir ReclassementSauvegarde (schema.prisma). */

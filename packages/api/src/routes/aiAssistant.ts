@@ -64,7 +64,7 @@ async function runReadOnlySelect(sql: string): Promise<Record<string, unknown>[]
   });
 }
 
-const askSchema = z.object({ question: z.string().min(3).max(1000) });
+const askSchema = z.object({ question: z.string().min(3).max(1000), campagneId: z.string().optional() });
 
 // A generated query can be rejected by assertSafeSelect (disallowed construct) or fail at execution
 // (genuine SQL syntax/semantics error — e.g. a LIMIT inside an unparenthesized UNION branch, or
@@ -92,8 +92,27 @@ aiAssistantRouter.post(
       throw err;
     }
 
+    // Sans ça, Mistral n'a aucun moyen de savoir quelle ligne de "Campagne" une question mentionnant
+    // "cette campagne" désigne (il n'y a pas d'autre indice dans la question elle-même) — cas réel
+    // (2026-12-23) : "gain de salaire net moyen des enseignants promus cette campagne" répondait
+    // "aucune donnée" faute de ce contexte, Mistral n'ayant écrit aucun WHERE "campagneId" du tout, ou
+    // un filtre sur un id arbitraire. campagneId vient de la campagne sélectionnée dans l'en-tête côté
+    // web (AiAssistantPage.tsx) — absent pour une question qui ne porte sur aucune campagne précise.
+    let campagneContext: string | null = null;
+    if (parsed.data.campagneId) {
+      const campagne = await prisma.campagne.findUnique({ where: { id: parsed.data.campagneId } });
+      if (campagne) {
+        campagneContext =
+          `La campagne actuellement affichée dans l'application (en-tête) a pour "id" EXACT : ` +
+          `'${campagne.id}' (année scolaire ${campagne.anneeScolaire}, commission ${campagne.commission ?? "non définie"}). ` +
+          `Pour toute question mentionnant "cette campagne", "la campagne actuelle/en cours" ou équivalent, sans ` +
+          `préciser explicitement une autre année scolaire/commission, filtre avec "campagneId" = '${campagne.id}' exactement.`;
+      }
+    }
+
     const messages: MistralChatMessage[] = [
       { role: "system", content: SCHEMA_DESCRIPTION },
+      ...(campagneContext ? [{ role: "system" as const, content: campagneContext }] : []),
       { role: "user", content: parsed.data.question },
     ];
 

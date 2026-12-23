@@ -1,7 +1,16 @@
 import { useEffect, useState } from "react";
 import { api, type AiAssistantAnswer } from "../api.js";
+import { useCampagneContext, useCampagneSelection } from "../CampagneContext.js";
 
 export function AiAssistantPage() {
+  // Même campagne que Dashboard/Mailing/Statistiques pour l'année scolaire + commission choisies
+  // dans l'en-tête — donnée à Mistral comme "la campagne actuellement affichée" (routes/aiAssistant.ts)
+  // pour qu'une question du type "cette campagne" ne reste plus ambiguë. Sans ça, l'assistant n'avait
+  // aucun moyen de savoir à quelle "Campagne" ce mot faisait référence et pouvait filtrer sur une
+  // campagne différente ou aucune — cas réel (2026-12-23) : "gain de salaire net moyen des enseignants
+  // promus cette campagne" répondait "aucune donnée" faute de ce contexte.
+  const { campagneId } = useCampagneSelection(["ECHELON"]);
+  const { selectedAnneeScolaire, selectedCommission } = useCampagneContext();
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
@@ -23,7 +32,7 @@ export function AiAssistantPage() {
     setError(null);
     setAnswer(null);
     try {
-      setAnswer(await api.askAiAssistant(question.trim()));
+      setAnswer(await api.askAiAssistant(question.trim(), campagneId ?? undefined));
     } catch (err) {
       setError(String(err));
     } finally {
@@ -39,6 +48,13 @@ export function AiAssistantPage() {
         Posez une question en langage naturel sur les données (enseignants, campagnes, adhérents, mailings...).
         L'assistant s'appuie sur Mistral (clé API à renseigner dans Paramètres) pour interroger la base en lecture
         seule.
+        {campagneId && (
+          <>
+            {" "}
+            Pour une question mentionnant « cette campagne », l'assistant utilise la campagne actuellement
+            sélectionnée dans l'en-tête ({selectedAnneeScolaire} · {selectedCommission}).
+          </>
+        )}
       </p>
 
       <section className="card">
