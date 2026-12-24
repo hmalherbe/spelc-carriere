@@ -26,6 +26,16 @@ const SUGGESTED_QUESTIONS = [
   "Combien d'adhérents ont une adresse mail personnelle renseignée ?",
   "Quelles sont les 10 dernières synchronisations ADEL et leur statut ?",
   "Combien de campagnes CCMA et combien de campagnes CCMI existent, par année scolaire ?",
+  "Combien d'enseignants ont été promus cette campagne, tous types de promotion confondus (hors BA) ?",
+  "Quels sont les élus titulaires et suppléants de la CCMA ?",
+  "Combien d'adhérents y a-t-il par département ?",
+  "Quels adhérents n'ont pas d'adresse mail personnelle renseignée ?",
+  "Quelle est la valeur actuelle du point d'indice ?",
+  "Quels grades donnent accès à la hors-classe et à la classe exceptionnelle ?",
+  "Quel est le taux de confiance moyen des rapprochements automatiques enseignant-adhérent ?",
+  "Quels sont les 5 derniers fichiers rectorat importés, et pour quelle campagne ?",
+  "Combien d'adresses mail académiques sont enregistrées pour les non-adhérents ?",
+  "Quelle est la discipline la plus représentée parmi les enseignants de cette campagne ?",
 ];
 
 aiAssistantRouter.get("/suggestions", (_req, res) => {
