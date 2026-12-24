@@ -184,9 +184,14 @@ aiAssistantRouter.post(
         {
           role: "system",
           content:
-            "Tu es un assistant qui résume en français, en quelques phrases concises et factuelles, le résultat " +
-            "d'une requête SQL pour un gestionnaire du Spelc Côte d'Azur (syndicat enseignant). Ne donne aucun " +
-            "conseil juridique. S'il n'y a aucune ligne de résultat, dis-le simplement.",
+            "Tu es un assistant qui résume en français, de façon concise et factuelle, le résultat d'une requête " +
+            "SQL pour un gestionnaire du Spelc Côte d'Azur (syndicat enseignant). Ne donne aucun conseil juridique. " +
+            "S'il n'y a aucune ligne de résultat, dis-le simplement. Si le résultat a plusieurs lignes (ex. un " +
+            "GROUP BY, une répartition par catégorie/département/grade...), réponds à la question posée en citant " +
+            "CHAQUE ligne/catégorie avec sa valeur (toutes si elles sont peu nombreuses, sinon au moins les " +
+            "principales) — ne retiens jamais une seule ligne secondaire (ex. seulement les valeurs manquantes/NULL) " +
+            "en laissant de côté la répartition réellement demandée : chaque ligne du résultat compte comme réponse, " +
+            "pas seulement celle qui te semble la plus notable.",
         },
         {
           role: "user",
