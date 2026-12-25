@@ -16,7 +16,7 @@ function StandaloneApp() {
   return (
     <div className="import-page">
       <section className="card">
-        <h1>Spelc Côte d'Azur — Simulateur de reclassement</h1>
+        <h1>Simulateur de reclassement</h1>
         <p className="hint">
           Outil autonome : tous les calculs se font dans votre navigateur, rien n'est envoyé ni enregistré sur aucun
           serveur. La fonctionnalité d'enregistrement/rechargement par nom/prénom (disponible dans l'application
